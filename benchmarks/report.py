@@ -44,11 +44,14 @@ def summarize(conn, task_id):
     # starting on the next request, even if several arrived in the same turn.
     counts = Counter(c["turn_id"] for c in calls if c["status"] != "requested")
     observations = 0
+    previous = 0
     task["masked_requests"] = 0
     for turn in turns:
-        if task["strategy"] == "mask-2" and observations > WINDOW:
+        keep = max(WINDOW, previous) if task["strategy"] == "mask-2-batch" else WINDOW
+        if task["strategy"] != "baseline" and observations > keep:
             task["masked_requests"] += 1
-        observations += counts[turn["turn_id"]]
+        previous = counts[turn["turn_id"]]
+        observations += previous
     for status in ("executed", "blocked", "error"):
         task["calls_" + status] = sum(c["status"] == status for c in calls)
     paths = [posixpath.normpath(json.loads(c["arguments"])["path"].replace("\\", "/"))
@@ -81,34 +84,38 @@ def aggregate(rows):
     if any(r["status"] in ("api_error", "timeout", "interrupted", "error") for r in rows):
         out["total_cost"] = None
     out["cost_per_solve"] = out["total_cost"] / solved if solved and out["total_cost"] is not None else None
+    if rows and "hidden_on_arrival" in rows[0]:
+        out["hidden_on_arrival"] = sum(len(r["hidden_on_arrival"]) for r in rows)
+        out["first_presentations"] = sum(r["first_presentations"] for r in rows)
+        out["limits"] = sum(r["status"] in ("tool_limit", "turn_limit") for r in rows)
     if rows and rows[0]["model"] == "scripted-replay":
         out["solved"] = out["solved_per_attempt"] = None
     return out
 
 
-def compare(rows):
+def compare(rows, control="baseline", candidate="mask-2"):
     """Compare matched attempts. A missing or failed API request is not a zero-cost solve."""
     pairs = {}
     for row in rows:
         key = row["case"], row["repetition"]
         pairs.setdefault(key, {})[row["strategy"]] = row
-    valid = [p for p in pairs.values() if len(p) == 2 and
+    valid = [p for p in pairs.values() if set(p) == {control, candidate} and
              all(r["status"] in ("completed", "turn_limit", "tool_limit", "incomplete")
                  for r in p.values())]
     summary = dict(pairs=len(valid), excluded=len(pairs) - len(valid),
-                   masking_active=sum(p["mask-2"]["masked_requests"] > 0 for p in valid))
+                   masking_active=sum(p[candidate]["masked_requests"] > 0 for p in valid))
     if rows and rows[0]["model"] != "scripted-replay":
         outcomes = Counter()
         for pair in valid:
-            solved = [name for name in ("baseline", "mask-2") if pair[name]["success"] == 1]
+            solved = [name for name in (control, candidate) if pair[name]["success"] == 1]
             outcomes["both" if len(solved) == 2 else solved[0] if solved else "neither"] += 1
         summary["solved_by"] = dict(outcomes)
     for key in ("total_cost", "input_tokens", "request_bytes"):
         known = [p for p in valid if all(r.get(key) is not None for r in p.values())]
-        base = sum(p["baseline"][key] for p in known)
-        masked = sum(p["mask-2"][key] for p in known)
+        base = sum(p[control][key] for p in known)
+        masked = sum(p[candidate][key] for p in known)
         complete = base > 0 and len(known) == len(valid)
-        changes = [1 - p["mask-2"][key] / p["baseline"][key] for p in known if p["baseline"][key] > 0]
+        changes = [1 - p[candidate][key] / p[control][key] for p in known if p[control][key] > 0]
         summary[key] = {
             "covered_pairs": len(known),
             "reduction_fraction": 1 - masked / base if complete else None,

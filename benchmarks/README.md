@@ -1,6 +1,6 @@
 # Does masking older tool outputs save money without losing correct answers?
 
-**Phase A - repository comprehension.** The full-history LeRobot pilot has run twice. The paired study is still pending. The next phases are bug diagnosis and then patch generation with hidden tests.
+**Phase A - repository comprehension.** [Experiment 1](../analysis/experiment_01.md) and [Experiment 2](../analysis/experiment_02.md) are complete. In the 216-attempt second study, preserving the newest batch halved successful rereads relative to keeping only two outputs. Full history still solved the most attempts at the lowest estimated cost. The next phases are bug diagnosis and then patch generation with hidden tests.
 
 The current agent can inspect code, search and list files. This study measures answers to repository questions. Claims about fixing bugs require a later agent with edits, isolated test execution and hidden regression tests.
 
@@ -26,9 +26,9 @@ python -B -m benchmarks --suite lerobot-study --repo "$HOME\lerobot" --repeats 2
 
 The first suite uses nine Python files at agent commit `85b1188809fbf61708a6096462eca4e0eb8f6f28`. It includes a two-read control. The second extracts 922 regular Python files under `src/lerobot` and `tests` from [LeRobot at 53feaef](https://github.com/huggingface/lerobot/tree/53feaef37b67e8f4c23b6953e880ff535e39d6fe). Both require the respective Git objects locally. The tools see only a temporary source snapshot. The benchmark never imports or executes the target code. Working-tree edits, credentials, Git metadata, benchmark scripts and answer keys stay outside that snapshot.
 
-Each script reads one to five files, one per turn, followed by a final request. Replay sums compact UTF-8 JSON for the input and tool definitions on every request. It has no model reasoning, independent search, real answers or billed usage. Scoring and price remain null. File order and size matter.
+The paired scripts read one file per turn. The three-way replay groups up to four reads per turn. Both end with a final request. Replay sums compact UTF-8 JSON for the input and tool definitions on every request. It has no model reasoning, independent search, real answers or billed usage. Scoring and price remain null. File order and size matter.
 
-## Reading the offline results
+## Reading the Experiment 1 offline results
 
 The three LeRobot pilot questions in `cases.py` are separate from 24 study questions in `study.py`. Each study entry contains an answer key and an ordered set of source paths with evidence snippets. The runner checks the snippets against the pinned revision. This catches stale references but cannot establish that an answer is unambiguous. The groups reflect the reference paths. A live model can search several files at once or revisit one many times.
 
@@ -68,16 +68,15 @@ The live model gets the question and required JSON keys only. Grade the whole ob
 
 ## Frozen Phase A settings
 
-`phase_a_v1.json` pins the code fingerprint, model alias, SDK version, prices, repository revision, task IDs, ordering seed, limits, strategies and repetitions. Use `--frozen` to reject drift before any model request. Other configurations are exploratory and report a null protocol. The model alias cannot guarantee an identical provider backend. Check the returned model names. Preserve v1 and create a new protocol version for changes.
+`phase_a_v2.json` pins the Experiment 2 code fingerprint, model alias, SDK version, prices, repository revision, task IDs, ordering seed, limits, strategies and repetitions. Use `--frozen` to reject drift before any model request. Other configurations are exploratory and report a null protocol. The model alias cannot guarantee an identical provider backend. Check the returned model names. To reproduce the frozen v1 runner, use commit `c6c5c59` with the original `phase_a_v1.json`. The current analysis still audits v1 logs.
 
-These commands verify the frozen configurations offline. Adding `--live` incurs API charges.
+This command verifies the frozen configuration offline. Adding `--live` incurs API charges.
 
 ```powershell
-python -B -m benchmarks --suite lerobot --repo "$HOME\lerobot" --strategy baseline --frozen
-python -B -m benchmarks --suite lerobot-study --repo "$HOME\lerobot" --strategy paired --repeats 2 --frozen
+python -B -m benchmarks --suite lerobot-study --repo "$HOME\lerobot" --strategy three-way --repeats 3 --frozen
 ```
 
-## Paired study plan
+## Experiment 1 paired study design
 
 1. **Preserve the design.** Use the 24 pinned questions grouped by reference evidence. Keep tuning tasks separate. Check generalization on another repository because several questions share source modules.
 2. **Specify the comparison.** Full history is the control. The candidate keeps the latest two individual tool outputs and replaces older output bodies with a fixed placeholder. Preserve call IDs, requests and the original trajectory. Keep the model, tools, 12-turn and 12-tool limits, pricing assumptions and machine fixed.

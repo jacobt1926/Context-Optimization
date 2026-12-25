@@ -1,7 +1,7 @@
 import json
 import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -23,14 +23,19 @@ class TaskResult:
     response: object = None
     success: int | None = None
     error: str | None = None
+    hidden_on_arrival: list[str] = field(default_factory=list)
 
 
-def send_prompt(client, history, strategy="baseline", model=MODEL):
+def send_prompt(client, history, strategy="baseline", model=MODEL, *, batch_size=0):
     start = time.perf_counter()
-    context = build_context(history, strategy)
+    context = build_context(history, strategy, batch_size=batch_size)
     sent = time.perf_counter()
     response = client.responses.create(model=model, input=context, tools=tool_schemas)
-    return response, sent - start, time.perf_counter() - sent
+    elapsed = time.perf_counter() - sent
+    # Compare the actual outgoing payload with the raw batch, including empty results.
+    hidden = [history[i]["call_id"] for i in range(-batch_size, 0)
+              if context[i]["output"] != history[i]["output"]]
+    return response, sent - start, elapsed, hidden
 
 
 def extract_metrics(usage):
@@ -84,10 +89,13 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
     task_id = database.create_task(conn, prompt, strategy, model)
     result = TaskResult(task_id, "error")
     calls_used = 0
+    batch_size = 0
     history.append({"role": "user", "content": prompt})
     try:
         for turn in range(1, max_turns + 1):
-            response, context_time, api_time = send_prompt(client, history, strategy, model)
+            response, context_time, api_time, hidden = send_prompt(
+                client, history, strategy, model, batch_size=batch_size)
+            result.hidden_on_arrival.extend(hidden)
             metrics, costs = extract_metrics(response.usage)
             if verbose:
                 display_metrics(metrics, costs, context_time, api_time, context_time + api_time)
@@ -130,6 +138,7 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
                 break
             history.extend(response.output)
             history.extend(outputs)
+            batch_size = len(outputs)
             if limited:
                 result.status = "tool_limit"
                 break

@@ -14,10 +14,10 @@ from benchmarks.cases import STUDY
 from benchmarks.report import aggregate, compare, summarize
 
 
-def audit(directory):
+def audit(directory, protocol=PROTOCOL):
     report = json.loads((directory / "report.json").read_text(encoding="utf-8"))
     cfg = report["config"]
-    lock = json.loads(PROTOCOL.read_text(encoding="utf-8"))
+    lock = json.loads(protocol.read_text(encoding="utf-8"))
     plan = lock["runs"]["lerobot-study"]
     required = dict(mode="live", suite="lerobot-study", protocol=lock["id"],
                     model=lock["model"], sdk=lock["openai_sdk"], max_turns=lock["max_turns"],
@@ -61,7 +61,7 @@ def audit(directory):
                 for key, value in expected.items():
                     if row[key] != value:
                         raise ValueError(f"Task {row['task_id']} differs from SQLite for {key}")
-            for arm in ("baseline", "mask-2"):
+            for arm in lock.get("strategies", ("baseline", "mask-2")):
                 if aggregate([r for r in rows if r["strategy"] == arm]) != report["totals"][arm]:
                     raise ValueError(f"Totals mismatch for {arm}")
             rates = lock["pricing_usd_per_million"]
