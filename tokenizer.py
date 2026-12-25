@@ -61,5 +61,3 @@ def tokenize(input):
                estimation error: {est_error}%,
                characters per token: {ch_per_tok}"""
 
-
-print(tokenize("Hello, I am Jacob. I love you."))
