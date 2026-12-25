@@ -1,17 +1,31 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent / "test_repository"
+_root = ContextVar("tool_root", default=ROOT)
 SKIP = {".git", "__pycache__", "node_modules", ".env"}
 
 
+@contextmanager
+def repository(path):
+    """Scope the read-only tools to one prepared benchmark snapshot."""
+    token = _root.set(Path(path).resolve(strict=True))
+    try:
+        yield
+    finally:
+        _root.reset(token)
+
+
 def validate_path(path):
+    root = _root.get()
     requested = Path(path)
     if requested.anchor or ":" in str(requested):
         raise PermissionError("Expected a repository-relative path")
-    resolved = (ROOT / requested).resolve()
-    if not resolved.is_relative_to(ROOT):
+    resolved = (root / requested).resolve()
+    if not resolved.is_relative_to(root):
         raise PermissionError("Outside repository")
-    for part in (*requested.parts, *resolved.relative_to(ROOT).parts):
+    for part in (*requested.parts, *resolved.relative_to(root).parts):
         if part.rstrip(" .").casefold() in SKIP:
             raise PermissionError("Excluded path")
     return resolved
@@ -22,7 +36,7 @@ def _children(directory):
         try:
             if child.is_symlink() or child.is_junction():
                 continue
-            yield validate_path(child.relative_to(ROOT))
+            yield validate_path(child.relative_to(_root.get()))
         except (OSError, ValueError):
             continue
 
@@ -82,5 +96,5 @@ def search_files(query, path="."):
             if query in line
         ]
         if matches:
-            results[current.relative_to(ROOT).as_posix()] = matches
+            results[current.relative_to(_root.get()).as_posix()] = matches
     return results

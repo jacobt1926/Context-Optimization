@@ -1,0 +1,96 @@
+# Does masking older tool outputs save money without losing correct answers?
+
+**Phase A - repository comprehension.** The full-history LeRobot pilot has run twice. The paired study is still pending. The next phases are bug diagnosis and then patch generation with hidden tests.
+
+The current agent can inspect code, search and list files. This study measures answers to repository questions. Claims about fixing bugs require a later agent with edits, isolated test execution and hidden regression tests.
+
+## Two different experiments
+
+| Mode | What stays fixed | What we learn |
+|---|---|---|
+| Offline replay | Exact file reads in the same order, identical tool schemas and prompt | How often masking applies and how many serialized bytes the runner resends |
+| Live paired comparison | Same available files, task, grading key, model, tool schemas and limits | Whether a model changes its behavior, recovers lost context, spends less or makes more mistakes |
+
+A model that reopens a file after its contents disappear has paid for an extra turn. Forcing both live agents to read the same files in sequence would erase that effect. A repeated read is a signal to inspect, not proof of causation.
+
+## Reproduce the offline check
+
+Run from the repository root in PowerShell with Git and the existing Python environment (openai and python-dotenv). No credentials or LeRobot dependencies are needed for replay.
+
+```powershell
+python -B -m unittest
+python -B -m benchmarks
+python -B -m benchmarks --suite lerobot --repo "$HOME\lerobot"
+python -B -m benchmarks --suite lerobot-study --repo "$HOME\lerobot" --repeats 2
+```
+
+The first suite uses nine Python files at agent commit `85b1188809fbf61708a6096462eca4e0eb8f6f28`. It includes a two-read control. The second extracts 922 regular Python files under `src/lerobot` and `tests` from [LeRobot at 53feaef](https://github.com/huggingface/lerobot/tree/53feaef37b67e8f4c23b6953e880ff535e39d6fe). Both require the respective Git objects locally. The tools see only a temporary source snapshot. The benchmark never imports or executes the target code. Working-tree edits, credentials, Git metadata, benchmark scripts and answer keys stay outside that snapshot.
+
+Each script reads one to five files, one per turn, followed by a final request. Replay sums compact UTF-8 JSON for the input and tool definitions on every request. It has no model reasoning, independent search, real answers or billed usage. Scoring and price remain null. File order and size matter.
+
+## Reading the offline results
+
+The three LeRobot pilot questions in `cases.py` are separate from 24 study questions in `study.py`. Each study entry contains an answer key and an ordered set of source paths with evidence snippets. The runner checks the snippets against the pinned revision. This catches stale references but cannot establish that an answer is unambiguous. The groups reflect the reference paths. A live model can search several files at once or revisit one many times.
+
+| Reference reads | Tasks | Full-history bytes | Masked bytes | Reduction |
+|---|---:|---:|---:|---:|
+| One | 8 | 110,293 | 110,293 | 0.0% |
+| Two | 8 | 316,263 | 316,263 | 0.0% |
+| Three to five | 8 | 1,106,189 | 819,683 | 25.9% |
+| All, one pass | 24 | 1,532,745 | 1,246,239 | 18.7% |
+
+The median paired reduction was zero. Keeping two observations leaves every short scripted trace intact. Streaming alone contributed 142,204 of the 286,506 saved bytes (49.6%). Excluding that case as a sensitivity check leaves a 12.5% reduction. Keep it in the primary result. Repeating an identical script checks reproducibility and adds no independent evidence. Report the aggregate, median and strata together in live analysis.
+
+## Validated full-history pilot
+
+The December 25, 2026 pilot used the same three prompts and source revision in both runs. The earlier run used six turns. The repeat used twelve, keeping the cap of twelve tool executions and leaving the search implementation unchanged. Both runs disabled SDK retries. Exclude these cases from the study.
+
+| Run in experiments/ | Correct | Requests | Input | Output | Estimated USD | Wall seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| live-lerobot-20261225T144619345825Z | 2/3 | 16 | 178,402 | 794 | 0.013247435 | 68.97 |
+| live-lerobot-20261225T145321872451Z | 3/3 | 16 | 133,210 | 1,119 | 0.008505565 | 48.05 |
+
+In the repeat, checkpoint took five turns, camera six and ACT five. Both runs kept full history, and the model chose different tool sequences. No repeat task required the extra turns. These results do not establish a causal improvement from the limit change or any masking benefit.
+
+All 25 repeat tool calls were timed and sized. Nine searches took 20.98 of the 21.02 tool seconds, including 15.20 seconds for the first search. A separate local replay ran around the start of this pilot, so machine load and filesystem cache effects may have affected the timing. Run the paired study without competing replays. The largest observation was the ACT search at 75,731 bytes.
+
+### Measurement definitions
+
+Each SQLite `tool_calls` row stores `execution_seconds` around the dispatcher and `observation_bytes` for the exact UTF-8 output string before masking. Execution includes argument parsing and filesystem work. It excludes result serialization and SQLite writes. Sizes count each emitted observation once, even if reused in later requests. They do not measure billed tokens. Blocked calls have an error message size and no execution time. Requests with no output have neither measurement. Older rows retain nulls. The JSON report includes individual calls, coverage and per-tool totals by task and strategy.
+
+| Case | Question being tested | Where to audit the key in the pinned source |
+|---|---|---|
+| Camera | How does a rotation setting turn into a frame operation? | cameras/configs.py, cameras/utils.py, cameras/opencv/camera_opencv.py |
+| Checkpoint | Which two files store a non-sharded optimizer and how are their paths formed? | common/train_utils.py, optim/optimizers.py, utils/constants.py |
+| ACT | Which optimizer settings survive policy defaults, configuration and construction? | configs/train.py, policies/act/configuration_act.py, optim/factory.py, optim/optimizers.py |
+
+The live model gets the question and required JSON keys only. Grade the whole object by key, type and value. Ignore whitespace and key order. Empty, malformed, partial and extra-field answers fail. Keep raw answers for auditing. Check for correct answers with no tool use, ambiguous questions and formatting-only errors before freezing new cases. A public repo can be familiar to a model.
+
+## Frozen Phase A settings
+
+`phase_a_v1.json` pins the code fingerprint, model alias, SDK version, prices, repository revision, task IDs, ordering seed, limits, strategies and repetitions. Use `--frozen` to reject drift before any model request. Other configurations are exploratory and report a null protocol. The model alias cannot guarantee an identical provider backend. Check the returned model names. Preserve v1 and create a new protocol version for changes.
+
+These commands verify the frozen configurations offline. Adding `--live` incurs API charges.
+
+```powershell
+python -B -m benchmarks --suite lerobot --repo "$HOME\lerobot" --strategy baseline --frozen
+python -B -m benchmarks --suite lerobot-study --repo "$HOME\lerobot" --strategy paired --repeats 2 --frozen
+```
+
+## Paired study plan
+
+1. **Preserve the design.** Use the 24 pinned questions grouped by reference evidence. Keep tuning tasks separate. Check generalization on another repository because several questions share source modules.
+2. **Specify the comparison.** Full history is the control. The candidate keeps the latest two individual tool outputs and replaces older output bodies with a fixed placeholder. Preserve call IDs, requests and the original trajectory. Keep the model, tools, 12-turn and 12-tool limits, pricing assumptions and machine fixed.
+3. **Pair within tasks.** Use a fresh history per attempt. Shuffle tasks with a recorded seed, alternate which strategy goes first, and reverse order on the second repetition. Two repetitions of 24 tasks under two strategies mean 96 attempts and at most 1,152 API requests. This is an exploratory sample. Set the budget using pilot usage before expanding. A seed controls ordering only.
+4. **Check caching.** Fresh history does not clear provider caches. Keep cache settings identical, log reads and writes, and compare results split by first versus second position. Watch for model revisions, price changes and order effects. Treat cost conclusions as provisional if one arm benefits disproportionately from warm prefixes.
+5. **Score every attempt.** Completed answers get 1 or 0. Limits and incomplete responses count as unsolved in solved-per-attempt and keep their incurred costs. Separately report accuracy among graded answers. Stop on timeouts or API failures, retain the partial report, label infrastructure failures and exclude the affected pair from matched analysis. Rerun both sides of an affected pair together and keep the originals.
+6. **Compare results.** Report matched counts for both correct, control only, candidate only and neither. Compute cost reduction as 1 minus total masked cost divided by total full-history cost on the same pairs. Include failed attempts and report cost per solve. Report input, cached, written and output tokens, peak input, timing, requests affected by masking, tool errors and repeated successful reads. Report all pairs first, even those with zero masking.
+7. **Set a decision rule before the held-out run.** Proposed targets are at least 15% lower total cost and no more than a 5 percentage point loss in solve rate. Review each lost solve. Resample whole tasks with their paired repetitions for 95% uncertainty intervals. If intervals cannot rule out an unacceptable quality loss, collect more independent tasks or report the result as inconclusive. The runner provides paired descriptive results. Interval estimation belongs after live data collection.
+
+## Running and auditing
+
+Default execution is offline. The explicit `--live` flag enables paid requests, reads the local API key and sends prompts and selected source excerpts to the provider. Its default strategy is baseline. The optional `--strategy paired --repeats 2` runs both arms and reverses their order. Use `--suite lerobot` for the three pilot cases. Reserve `--suite lerobot-study` for the separate 24-case comparison. Each live invocation can incur charges.
+
+Every invocation creates an ignored directory under `experiments/` containing `runs.db` and a per-attempt checkpoint of `report.json`. Reports include the source revision, code fingerprint, SDK version, order, rates, task IDs, statuses and summaries. Preserve the corresponding code version with each study. Timings are seconds. The interactive CLI uses separate local storage and retains chat history. Keep logs private because prompts, answers, paths and query strings may contain sensitive text.
+
+Cost is a rate-based estimate using the project's [standard short-context Luna pricing assumptions](https://developers.openai.com/api/docs/pricing) and [cache accounting](https://developers.openai.com/api/docs/guides/prompt-caching). Confirm model, service tier, 30-minute write rate and rates before running. Unsupported request lengths and missing usage leave costs unknown. The report counts priced turns and withholds aggregate savings with incomplete cost coverage. Never infer dollars from replay bytes.

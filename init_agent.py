@@ -1,90 +1,169 @@
 import json
 import time
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
 
 from dotenv import load_dotenv
-from openai import OpenAI, OpenAIError
-from tool_registry import tool_schemas, execute_tool
+from openai import APITimeoutError, OpenAI, OpenAIError
 
-history = []
+import database
+from context_manager import build_context
+from metrics import calculate_cost
+from tool_registry import execute_tool, tool_schemas
+
+MODEL = "gpt-6-luna"
+EXPERIMENTS = Path(__file__).resolve().parent / "experiments"
 
 
-def send_prompt(client, history):
+@dataclass
+class TaskResult:
+    task_id: int
+    status: str
+    response: object = None
+    success: int | None = None
+    error: str | None = None
+
+
+def send_prompt(client, history, strategy="baseline", model=MODEL):
     start = time.perf_counter()
-    response = client.responses.create(model="gpt-6-luna", input=history.copy(), tools=tool_schemas)
-    return response, time.perf_counter() - start
+    context = build_context(history, strategy)
+    sent = time.perf_counter()
+    response = client.responses.create(model=model, input=context, tools=tool_schemas)
+    return response, sent - start, time.perf_counter() - sent
+
 
 def extract_metrics(usage):
-    cached = usage.input_tokens_details.cached_tokens
-    writes = getattr(usage.input_tokens_details, "cache_write_tokens", None)
+    details = getattr(usage, "input_tokens_details", None)
+    cached = getattr(details, "cached_tokens", None)
+    writes = getattr(details, "cache_write_tokens", None)
+    inputs = getattr(usage, "input_tokens", None)
     ordinary = None
-    if cached is not None and writes is not None:
-        ordinary = usage.input_tokens - cached - writes
+    if None not in (inputs, cached, writes):
+        ordinary = inputs - cached - writes
 
-    return {
-        "input_tokens": usage.input_tokens,
+    metrics = {
+        "input_tokens": inputs,
         "cached_tokens": cached,
         "cache_write_tokens": writes,
         "ordinary_input_tokens": ordinary,
-        "output_tokens": usage.output_tokens,
-        "reasoning_tokens": usage.output_tokens_details.reasoning_tokens,
-        "total_tokens": usage.total_tokens,
+        "output_tokens": getattr(usage, "output_tokens", None),
+        "reasoning_tokens": getattr(getattr(usage, "output_tokens_details", None), "reasoning_tokens", None),
+        "total_tokens": getattr(usage, "total_tokens", None),
     }
+    costs = calculate_cost(metrics)
+    # This project's price table covers short-context Luna requests only.
+    if inputs is not None and inputs > 272_000:
+        costs = dict.fromkeys(costs)
+    return metrics, costs
 
 
-def display_metrics(metrics, latency):
-    print("---------- Usage Report ---------")
+def display_metrics(metrics, cost_dict, context_latency, response_latency, total_latency):
+    print("---------- Usage Report ---------\n")
     for name, value in metrics.items():
         label = name.replace("_", " ").capitalize().replace("Cache write", "Cache-write")
         print(f"{label}: {value if value is not None else 'unavailable'}")
-    print(f"Latency: {latency:.2f} s")
+    print("-------- Latency Report --------\n")
+    print(f"Context latency: {context_latency * 1000:.4f} ms")
+    print(f"Response latency: {response_latency:.2f} s")
+    print(f"Total latency: {total_latency:.2f} s")
+    print("---------- Cost Report ---------\n")
+    for name, amount in cost_dict.items():
+        label = name.replace("_", " ").capitalize()
+        formatted = "unavailable" if amount is None else f"${amount:.9f}"
+        print(f"{label}: {formatted}")
     print("--------------------------------")
 
 
-def run_agent(client, prompt, history, max_turns=10, max_tool_calls=20):
-
-    history.append({"role": "user", "content": prompt})
-
+def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=MODEL,
+             max_turns=10, max_tool_calls=20, grader=None, verbose=False):
+    """Own one task and its transactions. Benchmarks omit history for a fresh run."""
+    if history is None:
+        history = []
+    start = time.perf_counter()
+    task_id = database.create_task(conn, prompt, strategy, model)
+    result = TaskResult(task_id, "error")
     calls_used = 0
-    for turn in range(1, max_turns + 1):
-        try:
-            response, latency = send_prompt(client, history)
-        except (OpenAIError, TimeoutError) as error:
-            print(f"Request failed ({type(error).__name__}). Please try again.")
-            return
+    history.append({"role": "user", "content": prompt})
+    try:
+        for turn in range(1, max_turns + 1):
+            response, context_time, api_time = send_prompt(client, history, strategy, model)
+            metrics, costs = extract_metrics(response.usage)
+            if verbose:
+                display_metrics(metrics, costs, context_time, api_time, context_time + api_time)
+            calls = [item for item in response.output if item.type == "function_call"]
+            outputs = []
+            limited = False
+            state = getattr(response, "status", "completed")
+            # Never keep a write transaction open across model requests.
+            with conn:
+                turn_id = database.log_turn(conn, task_id, turn, metrics, costs, context_time, api_time)
+                for call in calls:
+                    execution_seconds = observation_bytes = None
+                    if state != "completed":
+                        status = "requested"
+                    elif calls_used >= max_tool_calls:
+                        status = "blocked"
+                        output = {"error": "Tool call limit reached."}
+                        limited = True
+                    else:
+                        calls_used += 1
+                        if verbose:
+                            print(f"[Turn {turn}] Tool: {call.name}")
+                        tool_start = time.perf_counter()
+                        output = execute_tool(call.name, call.arguments)
+                        execution_seconds = time.perf_counter() - tool_start
+                        failed = isinstance(output, dict) and isinstance(output.get("error"), str)
+                        status = "error" if failed else "executed"
+                    if status != "requested":
+                        text = output if isinstance(output, str) else json.dumps(output)
+                        observation_bytes = len(text.encode("utf-8"))
+                        outputs.append({
+                            "type": "function_call_output", "call_id": call.call_id,
+                            "output": text,
+                        })
+                    database.log_tool_call(conn, turn_id, call.call_id, call.name, call.arguments, status,
+                                           execution_seconds=execution_seconds, observation_bytes=observation_bytes)
 
-        if response.usage is None:
-            print(f"Token usage unavailable. Latency: {latency:.2f} s")
+            if state != "completed":
+                result.status = "incomplete" if state == "incomplete" else "api_error"
+                break
+            history.extend(response.output)
+            history.extend(outputs)
+            if limited:
+                result.status = "tool_limit"
+                break
+            if not calls:
+                if grader is not None:
+                    result.success = int(grader(response.output_text))
+                result.response = response
+                result.status = "completed"
+                break
         else:
-            display_metrics(extract_metrics(response.usage), latency)
+            result.status = "turn_limit"
+    except (TimeoutError, OpenAIError) as exc:
+        result.error = type(exc).__name__
+        result.status = "timeout" if isinstance(exc, (TimeoutError, APITimeoutError)) else "api_error"
+    except KeyboardInterrupt:
+        result.status = "interrupted"
+        raise
+    finally:
+        database.finish_task(conn, task_id, result.status, time.perf_counter() - start, result.success)
+    return result
 
-        # Preserve each call and its ID before adding any tool results.
-        history.extend(response.output)
-        calls = [item for item in response.output if item.type == "function_call"]
-        if not calls:
-            print(f"Assistant:\n{response.output_text}")
-            return response
 
-        limit_hit = False
-        for call in calls:
-            if calls_used >= max_tool_calls:
-                result = {"error": "Tool call limit reached."}
-                limit_hit = True
-            else:
-                calls_used += 1
-                print(f"[Turn {turn}] Tool: {call.name}")
-                result = execute_tool(call.name, call.arguments)
-
-            history.append({
-                "type": "function_call_output",
-                "call_id": call.call_id,
-                "output": result if isinstance(result, str) else json.dumps(result),
-            })
-
-        if limit_hit:
-            print("Tool call limit reached.")
-            return
-
-    print("Inference turn limit reached.")
+def run_agent(client, prompt, history, max_turns=10, max_tool_calls=20, *, conn=None):
+    """Interactive interface. Keep the original response return value."""
+    if conn is None:
+        with closing(database.initialize_database(":memory:")) as temporary:
+            return run_agent(client, prompt, history, max_turns, max_tool_calls, conn=temporary)
+    result = run_task(conn, client, prompt, history=history, verbose=True,
+                      max_turns=max_turns, max_tool_calls=max_tool_calls)
+    if result.response is not None:
+        print(f"Assistant:\n{result.response.output_text}")
+    else:
+        print(f"Agent stopped: {result.status} {result.error or ''}")
+    return result.response
 
 
 def main():
@@ -94,13 +173,15 @@ def main():
     except OpenAIError:
         print("Could not initialize OpenAI. Check OPENAI_API_KEY and client settings.")
         return
-    with client:
+    EXPERIMENTS.mkdir(exist_ok=True)
+    history = []
+    print("Interactive prompts and tool arguments are logged locally in experiments/interactive.db")
+    with client, closing(database.initialize_database(EXPERIMENTS / "interactive.db")) as conn:
         while True:
-            user_message = input("Type your prompt below, or type /bye to exit:\n").strip()
-            if user_message == "/bye":
+            prompt = input("Type your prompt below, or type /bye to exit:\n").strip()
+            if prompt == "/bye":
                 break
-            else:
-                run_agent(client, user_message, history)
+            run_agent(client, prompt, history, conn=conn)
 
 
 if __name__ == "__main__":

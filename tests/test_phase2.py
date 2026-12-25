@@ -14,7 +14,7 @@ class ToolTests(unittest.TestCase):
         base = Path(tmp.name).resolve()
         project = base / "demo"
         self.repo = project / "test_repository"
-        source = Path(__file__).resolve().parent
+        source = Path(__file__).resolve().parents[1]
         shutil.copytree(source / "test_repository", self.repo)
         script = project / "tools.py"
         shutil.copyfile(source / "tools.py", script)

@@ -1,0 +1,117 @@
+"""Summarize one task at a time. Never multiply token counts by the number of calls."""
+import json
+import posixpath
+from collections import Counter
+from statistics import median
+
+from context_manager import WINDOW
+
+
+def tool_summary(calls):
+    """Separate untimed blocked calls from real executions, including errors."""
+    ran = [c for c in calls if c["status"] in ("executed", "error")]
+    returned = [c for c in calls if c["status"] != "requested"]
+    times = [c["execution_seconds"] for c in ran if c["execution_seconds"] is not None]
+    sizes = [c["observation_bytes"] for c in returned if c["observation_bytes"] is not None]
+    return {
+        "executions": len(ran), "timed": len(times),
+        "observations": len(returned), "sized": len(sizes),
+        "execution_seconds": sum(times) if len(times) == len(ran) else None,
+        "observation_bytes": sum(sizes) if len(sizes) == len(returned) else None,
+        "max_observation_bytes": max(sizes, default=None),
+    }
+
+
+def tool_breakdown(calls):
+    return {name: tool_summary([c for c in calls if c["tool_name"] == name])
+            for name in sorted({c["tool_name"] for c in calls})}
+
+
+def summarize(conn, task_id):
+    task = dict(conn.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone())
+    turns = conn.execute("SELECT * FROM turns WHERE task_id=? ORDER BY turn_number", (task_id,)).fetchall()
+    calls = conn.execute("""
+        SELECT c.*, t.turn_number FROM tool_calls c JOIN turns t USING (turn_id)
+        WHERE t.task_id=? ORDER BY c.tool_call_id
+    """, (task_id,)).fetchall()
+    task["turns"] = len(turns)
+    task["requested"] = len(calls)
+    fields = ("turn_number", "call_id", "tool_name", "status", "execution_seconds", "observation_bytes")
+    task["tool_calls"] = [{k: c[k] if k in c.keys() else None for k in fields} for c in calls]
+    task["tool_totals"] = tool_summary(task["tool_calls"])
+    task["by_tool"] = tool_breakdown(task["tool_calls"])
+    # Benchmark history is fresh. Each completed call supplies one observation
+    # starting on the next request, even if several arrived in the same turn.
+    counts = Counter(c["turn_id"] for c in calls if c["status"] != "requested")
+    observations = 0
+    task["masked_requests"] = 0
+    for turn in turns:
+        if task["strategy"] == "mask-2" and observations > WINDOW:
+            task["masked_requests"] += 1
+        observations += counts[turn["turn_id"]]
+    for status in ("executed", "blocked", "error"):
+        task["calls_" + status] = sum(c["status"] == status for c in calls)
+    paths = [posixpath.normpath(json.loads(c["arguments"])["path"].replace("\\", "/"))
+             for c in calls if c["tool_name"] == "read_file" and c["status"] == "executed"]
+    task["rereads"] = len(paths) - len(set(paths))
+    for key in ("input_tokens", "ordinary_input_tokens", "cached_tokens", "cache_write_tokens",
+                "reasoning_tokens", "output_tokens", "total_tokens", "total_cost",
+                "context_latency", "response_latency"):
+        values = [turn[key] for turn in turns]
+        task[key] = sum(values) if values and None not in values else None
+    task["peak_input"] = max(t["input_tokens"] for t in turns) if task["input_tokens"] is not None else None
+    task["priced_turns"] = sum(t["total_cost"] is not None for t in turns)
+    return task
+
+
+def aggregate(rows):
+    """Report coverage along with each live arm. Incomplete totals stay unknown."""
+    scored = [r for r in rows if r["success"] is not None]
+    solved = sum(r["success"] for r in scored)
+    calls = [call for row in rows for call in row["tool_calls"]]
+    out = dict(attempts=len(rows), scored=len(scored), solved=solved,
+               tool_totals=tool_summary(calls), by_tool=tool_breakdown(calls),
+               accuracy_scored=solved / len(scored) if scored else None,
+               solved_per_attempt=solved / len(rows) if rows else None)
+    for key in ("total_cost", "input_tokens", "output_tokens", "turns", "requested", "rereads",
+                "masked_requests", "priced_turns", "context_latency", "response_latency",
+                "elapsed_time", "cached_tokens", "cache_write_tokens", "request_bytes"):
+        values = [r.get(key) for r in rows]
+        out[key] = sum(values) if values and None not in values else None
+    if any(r["status"] in ("api_error", "timeout", "interrupted", "error") for r in rows):
+        out["total_cost"] = None
+    out["cost_per_solve"] = out["total_cost"] / solved if solved and out["total_cost"] is not None else None
+    if rows and rows[0]["model"] == "scripted-replay":
+        out["solved"] = out["solved_per_attempt"] = None
+    return out
+
+
+def compare(rows):
+    """Compare matched attempts. A missing or failed API request is not a zero-cost solve."""
+    pairs = {}
+    for row in rows:
+        key = row["case"], row["repetition"]
+        pairs.setdefault(key, {})[row["strategy"]] = row
+    valid = [p for p in pairs.values() if len(p) == 2 and
+             all(r["status"] in ("completed", "turn_limit", "tool_limit", "incomplete")
+                 for r in p.values())]
+    summary = dict(pairs=len(valid), excluded=len(pairs) - len(valid),
+                   masking_active=sum(p["mask-2"]["masked_requests"] > 0 for p in valid))
+    if rows and rows[0]["model"] != "scripted-replay":
+        outcomes = Counter()
+        for pair in valid:
+            solved = [name for name in ("baseline", "mask-2") if pair[name]["success"] == 1]
+            outcomes["both" if len(solved) == 2 else solved[0] if solved else "neither"] += 1
+        summary["solved_by"] = dict(outcomes)
+    for key in ("total_cost", "input_tokens", "request_bytes"):
+        known = [p for p in valid if all(r.get(key) is not None for r in p.values())]
+        base = sum(p["baseline"][key] for p in known)
+        masked = sum(p["mask-2"][key] for p in known)
+        complete = base > 0 and len(known) == len(valid)
+        changes = [1 - p["mask-2"][key] / p["baseline"][key] for p in known if p["baseline"][key] > 0]
+        summary[key] = {
+            "covered_pairs": len(known),
+            "reduction_fraction": 1 - masked / base if complete else None,
+            "median_pair_reduction": median(changes) if complete and len(changes) == len(valid) else None,
+        }
+    return summary
