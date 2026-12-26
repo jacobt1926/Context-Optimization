@@ -12,7 +12,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from openai import OpenAI, __version__ as sdk_version
 
-from context_manager import STRATEGIES, WINDOW
+from context_manager import FULL_HISTORY, STRATEGIES
 from database import initialize_database
 from init_agent import EXPERIMENTS, MODEL, run_task
 from metrics import pricing
@@ -29,6 +29,8 @@ MAX_RETRIES = 0
 PROTOCOL = ROOT / "benchmarks" / "phase_a_v1.json"
 PROTOCOL_V2 = PROTOCOL.with_name("phase_a_v2.json")
 PROTOCOL_V3 = PROTOCOL.with_name("phase_a_v3.json")
+PROTOCOL_V4 = PROTOCOL.with_name("phase_a_v4.json")
+PAIRS = {"paired": ("baseline", "mask-2"), "compaction": FULL_HISTORY}
 TRIPLETS = {
     "three-way": ("baseline", "mask-2", "mask-2-batch"),
     "retention": ("baseline", "mask-2-batch", "keep-reads"),
@@ -51,24 +53,25 @@ def code_fingerprint():
 def protocol_config():
     study = SUITES["lerobot-study"]
     return {
-        "id": "phase_a_v3", "runner_sha256": code_fingerprint(),
-        "base_commit": "bfb86623a94b49a6179afbcf6c0bf8507756dc14",
-        "strategies": list(TRIPLETS["retention"]), "offline_batch_size": REPLAY_BATCH,
+        "id": "phase_a_v4", "runner_sha256": code_fingerprint(),
+        "base_commit": "78df2e0d0e59c3a2ef911b0aef7e2897d271a26c",
+        "strategies": list(PAIRS["compaction"]), "offline_batch_size": 1,
+        "offline_search_first": True,
         "stop_after_attempt_usd": STOP_USD,
         "model": MODEL, "openai_sdk": sdk_version, "max_turns": MAX_TURNS,
         "max_tool_calls": MAX_CALLS, "timeout_seconds": TIMEOUT_SECONDS,
-        "max_retries": MAX_RETRIES, "window_outputs": WINDOW,
+        "max_retries": MAX_RETRIES,
         "pricing_usd_per_million": pricing,
         "tool_time": "perf_counter seconds around execute_tool",
         "observation_size": "UTF-8 bytes of original function_call_output.output",
         "runs": {"lerobot-study": dict(revision=study.revision, files=study.files,
-                                       cases=[c.name for c in study.cases], strategy="retention",
-                                       repeats=3, seed=42)},
+                                       cases=[c.name for c in study.cases], strategy="compaction",
+                                       repeats=4, seed=42)},
     }
 
 
 def matches_protocol(name, strategy, repeats, seed):
-    frozen = json.loads(PROTOCOL_V3.read_text(encoding="utf-8"))
+    frozen = json.loads(PROTOCOL_V4.read_text(encoding="utf-8"))
     spec = frozen["runs"].get(name)
     return (spec is not None and (strategy, repeats, seed) ==
             (spec["strategy"], spec["repeats"], spec["seed"]) and frozen == protocol_config())
@@ -83,11 +86,13 @@ def schedule(cases, repetitions, strategy, seed):
     offsets = Counter()
     groups = {}
     rotations = []
+    group_indices = []
     triplet = TRIPLETS.get(strategy, ())
     for case in order:
         group_offset = groups.setdefault(case.group, len(groups))
         i = offsets[case.group]
         offsets[case.group] += 1
+        group_indices.append(i)
         rotations.append((group_offset + i // 2, triplet if i % 2 == 0 else triplet[::-1]))
     for repetition in range(repetitions):
         for index, case in enumerate(order):
@@ -95,9 +100,10 @@ def schedule(cases, repetitions, strategy, seed):
                 offset, cycle = rotations[index]
                 start = (offset + repetition) % len(cycle)
                 arms = cycle[start:] + cycle[:start]
-            elif strategy == "paired":
-                arms = ("baseline", "mask-2")
-                if (index + repetition + seed) % 2:
+            elif strategy in PAIRS:
+                arms = PAIRS[strategy]
+                position = group_indices[index] if strategy == "compaction" else index
+                if (position + repetition + seed) % 2:
                     arms = arms[::-1]
             else:
                 arms = (strategy,)
@@ -110,15 +116,18 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
     live = client is not None
     three_way = strategy in TRIPLETS
     batch = REPLAY_BATCH if three_way else 1
-    width = 3 if three_way else 2 if strategy == "paired" else 1
+    pair = PAIRS.get(strategy)
+    width = 3 if three_way else 2 if pair else 1
+    guarded = live and (three_way or strategy in ("compaction", "compact-search"))
+    search_first = strategy in ("compaction", "compact-search")
     model = MODEL if live else "scripted-replay"
     config = dict(mode="live" if live else "offline", model=model, sdk=sdk_version,
                   suite=suite_name, revision=suite.revision, files=suite.files, strategy=strategy,
                   repeats=repeats, seed=seed, max_turns=MAX_TURNS, max_calls=MAX_CALLS,
                   runner_sha256=code_fingerprint(), timeout_seconds=TIMEOUT_SECONDS, max_retries=MAX_RETRIES,
-                  protocol="phase_a_v3" if matches_protocol(suite_name, strategy, repeats, seed) else None,
+                  protocol="phase_a_v4" if matches_protocol(suite_name, strategy, repeats, seed) else None,
                   replay_batch_size=None if live else batch,
-                  stop_after_attempt_usd=STOP_USD if live and three_way else None,
+                  stop_after_attempt_usd=STOP_USD if guarded else None,
                   pricing_usd_per_million=pricing if live else None)
     results = []
     plan = list(schedule(suite.cases, repeats, strategy, seed))
@@ -126,7 +135,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
     config["order"] = [(rep, case.name, arm) for rep, case, arm in plan]
     report_path = directory / "report.json"
     for index, (rep, case, arm) in enumerate(plan):
-        driver = client if live else Replay(case, batch)
+        driver = client if live else Replay(case, batch, search_first=search_first)
         result = run_task(conn, driver, case.prompt, strategy=arm, model=model,
                           max_turns=MAX_TURNS, max_tool_calls=MAX_CALLS,
                           grader=case.grade if live else None)
@@ -143,7 +152,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
                 row["total_cost"] = None
             detail = f"{result.status} score={result.success} USD={row['total_cost']}"
         else:
-            if result.status != "completed" or row["calls_executed"] != len(case.reads):
+            if result.status != "completed" or row["calls_executed"] != len(case.reads) + int(search_first):
                 raise RuntimeError(f"Replay failed for {case.name}")
             row["request_bytes"] = sum(driver.sizes)
             row["bytes_by_turn"] = driver.sizes
@@ -161,19 +170,23 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
                     [r for r in results if r["strategy"] in (control, candidate)], control, candidate)
                 for control, candidate in combinations(TRIPLETS[strategy], 2)
             }
-        if strategy == "paired":
-            report["comparison"] = compare(results)
+        if pair:
+            report["comparison"] = compare(results, *pair)
             report["by_group"] = {
-                group: compare([r for r in results if r["group"] == group])
+                group: compare([r for r in results if r["group"] == group], *pair)
                 for group in sorted({r["group"] for r in results})
             }
         if result.status in ("api_error", "timeout"):
             report["stop_reason"] = result.error or result.status
         elif arm != "mask-2" and result.hidden_on_arrival:
             report["stop_reason"] = "Unexpected hidden output on first presentation"
-        elif live and three_way and row["total_cost"] is None:
+        elif strategy == "compaction" and row["masked_requests"]:
+            report["stop_reason"] = "Unexpected masking in full history"
+        elif live and strategy == "compaction" and row["served_model"] not in (None, model):
+            report["stop_reason"] = "Unexpected served model"
+        elif guarded and row["total_cost"] is None:
             report["stop_reason"] = "Unknown cost"
-        elif live and three_way and sum(r["total_cost"] for r in results) >= STOP_USD and len(results) < len(plan):
+        elif guarded and sum(r["total_cost"] for r in results) >= STOP_USD and len(results) < len(plan):
             report["stop_reason"] = "Estimated spend threshold reached"
         pending = report_path.with_suffix(".tmp")
         pending.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -181,10 +194,10 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
         if "stop_reason" in report:
             print(f"Stopped: {report['stop_reason']}. Partial results only.")
             break
-    if not live and strategy == "paired":
+    if not live and pair and "stop_reason" not in report:
         full = totals["baseline"]["request_bytes"]
-        masked = totals["mask-2"]["request_bytes"]
-        print(f"Scripted request size: {full:,} vs {masked:,} bytes ({1 - masked/full:.1%} reduction).")
+        candidate = totals[pair[1]]["request_bytes"]
+        print(f"Scripted request size: {full:,} vs {candidate:,} bytes ({1 - candidate/full:.1%} reduction).")
     return report
 
 
@@ -194,7 +207,7 @@ def main():
     parser.add_argument("--repo", type=Path, help="Local Git checkout containing the pinned revision")
     parser.add_argument("--live", action="store_true", help="Use the paid API instead of replay")
     parser.add_argument("--frozen", action="store_true", help="Require the pinned Phase A settings and code")
-    parser.add_argument("--strategy", choices=(*STRATEGIES, "paired", *TRIPLETS))
+    parser.add_argument("--strategy", choices=(*STRATEGIES, *PAIRS, *TRIPLETS))
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -204,7 +217,7 @@ def main():
         parser.error("Specify --repo for this suite")
     strategy = args.strategy or ("baseline" if args.live else "paired")
     if args.frozen and not matches_protocol(args.suite, strategy, args.repeats, args.seed):
-        parser.error("Settings, source files or SDK differ from benchmarks/phase_a_v3.json")
+        parser.error("Settings, source files or SDK differ from benchmarks/phase_a_v4.json")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     mode = "live" if args.live else "offline"
     directory = EXPERIMENTS / f"{mode}-{args.suite}-{stamp}"
@@ -218,6 +231,9 @@ def main():
             report = run_suite(conn, directory, args.suite, strategy, args.repeats, args.seed, client)
         if "stop_reason" in report:
             raise SystemExit(1)
+    if args.live and report["config"]["protocol"] == "phase_a_v4":
+        from analysis.experiment_04 import save_analysis
+        save_analysis(directory)
 
 
 if __name__ == "__main__":

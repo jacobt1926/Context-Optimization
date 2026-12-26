@@ -1,4 +1,7 @@
-STRATEGIES = ("baseline", "mask-2", "mask-2-batch", "keep-reads")
+import json
+
+FULL_HISTORY = ("baseline", "compact-search")
+STRATEGIES = (*FULL_HISTORY, "mask-2", "mask-2-batch", "keep-reads")
 WINDOW = 2
 OMITTED = "[older tool output omitted]"
 
@@ -8,7 +11,7 @@ def build_context(full_history, strategy="baseline", *, batch_size=0, read_posit
     if strategy not in STRATEGIES:
         raise ValueError(f"Unknown strategy: {strategy}")
     context = full_history.copy()
-    if strategy != "baseline":
+    if strategy not in FULL_HISTORY:
         observations = [i for i, item in enumerate(context)
                         if isinstance(item, dict) and item.get("type") == "function_call_output"]
         keep = WINDOW if strategy == "mask-2" else max(WINDOW, batch_size)
@@ -18,3 +21,33 @@ def build_context(full_history, strategy="baseline", *, batch_size=0, read_posit
                 continue
             context[i] = {**context[i], "output": OMITTED}
     return context
+
+
+def unpack_search(text):
+    """Invert compact_search on search_files results, preserving whitespace and order."""
+    if text == "{}":
+        return {}
+    result = {}
+    for line in text.split("\n"):
+        if line.startswith('"'):
+            matches = []
+            result[json.loads(line)] = matches
+        else:
+            number, body = line.split(":", 1)
+            matches.append({"line": int(number), "match": body})
+    return result
+
+
+def compact_search(hits, original):
+    """Format once before insertion. Paths are JSON strings, matches are single lines."""
+    if not hits:
+        return original
+    lines = []
+    for path, matches in hits.items():
+        lines.append(json.dumps(path))
+        lines.extend(f"{m['line']}:{m['match']}" for m in matches)
+    text = "\n".join(lines)
+    # Check exact JSON, including key order. Never send a lossy result.
+    if json.dumps(unpack_search(text)) != original:
+        raise ValueError("Search serialization failed its round trip")
+    return text

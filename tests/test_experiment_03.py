@@ -8,7 +8,8 @@ from itertools import permutations
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from analysis.experiment_03 import ARMS, study, visibility
+from analysis.experiment_02 import analyze
+from analysis.experiment_03 import ARMS, inspect, study, visibility
 from benchmarks.__main__ import matches_protocol, run_suite, schedule
 from benchmarks.cases import STUDY
 from benchmarks.report import summarize
@@ -64,7 +65,7 @@ class RetentionTests(unittest.TestCase):
 
     def test_frozen_design_and_balance(self):
         self.assertEqual(ARMS, ("baseline", "mask-2-batch", "keep-reads"))
-        self.assertTrue(matches_protocol("lerobot-study", "retention", 3, 42))
+        self.assertFalse(matches_protocol("lerobot-study", "retention", 3, 42))
         self.assertFalse(matches_protocol("lerobot-study", "retention", 2, 42))
         with patch("benchmarks.__main__.STOP_USD", 1):
             self.assertFalse(matches_protocol("lerobot-study", "retention", 3, 42))
@@ -94,10 +95,14 @@ class RetentionTests(unittest.TestCase):
             with closing(initialize_database(directory / "runs.db")) as db, patch(
                     "init_agent.execute_tool", return_value="ok"):
                 report = run_suite(db, directory, "lerobot-study", "retention", 3, 42, client)
-            self.assertEqual(report["config"]["protocol"], "phase_a_v3")
+            self.assertIsNone(report["config"]["protocol"])
+            # A fresh run on the v4 runner cannot pass the frozen v3 audit.
+            with self.assertRaisesRegex(ValueError, "Unexpected protocol"):
+                study(directory)
             self.assertEqual(report["comparisons"]["keep-reads_vs_baseline"]["pairs"], 72)
             with patch("analysis.experiment_02.intervals", return_value={}):
-                summary = study(directory)
+                summary = analyze(report["tasks"], report["config"]["planned"], ARMS)
+            summary["visibility"] = inspect(directory, report["tasks"])
             self.assertEqual(summary["matched_triplets"], 72)
             self.assertEqual(summary["visibility"]["keep-reads"]["repeat_requests"], 72)
             self.assertEqual(summary["visibility"]["keep-reads"]["masked_requests"], 0)

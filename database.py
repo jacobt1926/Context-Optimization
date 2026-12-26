@@ -51,7 +51,8 @@ def initialize_database(db_path):
                 arguments TEXT,
                 status TEXT NOT NULL,
                 execution_seconds REAL CHECK (execution_seconds >= 0),
-                observation_bytes INTEGER CHECK (observation_bytes >= 0)
+                observation_bytes INTEGER CHECK (observation_bytes >= 0),
+                formatted_bytes INTEGER CHECK (formatted_bytes >= 0)
             );
         """)
         # Keep historical runs intact. Their unmeasured fields remain NULL.
@@ -61,6 +62,8 @@ def initialize_database(db_path):
                 conn.execute("ALTER TABLE tool_calls ADD COLUMN execution_seconds REAL CHECK (execution_seconds >= 0)")
             if "observation_bytes" not in columns:
                 conn.execute("ALTER TABLE tool_calls ADD COLUMN observation_bytes INTEGER CHECK (observation_bytes >= 0)")
+            if "formatted_bytes" not in columns:
+                conn.execute("ALTER TABLE tool_calls ADD COLUMN formatted_bytes INTEGER CHECK (formatted_bytes >= 0)")
     except sqlite3.Error:
         conn.close()
         raise
@@ -182,7 +185,7 @@ def log_turn(
 
 
 def log_tool_call(conn, turn_id, call_id, tool_name, arguments, status, *,
-                  execution_seconds=None, observation_bytes=None):
+                  execution_seconds=None, observation_bytes=None, formatted_bytes=None):
     """Leave commit/rollback to the caller that owns the whole turn."""
     if isinstance(arguments, str):
         try:
@@ -198,7 +201,7 @@ def log_tool_call(conn, turn_id, call_id, tool_name, arguments, status, *,
         payload = None
     cursor = conn.execute("""
         INSERT INTO tool_calls (turn_id, call_id, tool_name, arguments, status,
-                                execution_seconds, observation_bytes)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (turn_id, call_id, tool_name, payload, status, execution_seconds, observation_bytes))
+                                execution_seconds, observation_bytes, formatted_bytes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (turn_id, call_id, tool_name, payload, status, execution_seconds, observation_bytes, formatted_bytes))
     return cursor.lastrowid

@@ -4,7 +4,7 @@ import posixpath
 from collections import Counter, defaultdict
 from statistics import median
 
-from context_manager import WINDOW
+from context_manager import FULL_HISTORY, WINDOW
 
 
 def tool_summary(calls):
@@ -37,6 +37,9 @@ def summarize(conn, task_id):
     task["turns"] = len(turns)
     task["requested"] = len(calls)
     fields = ("turn_number", "call_id", "tool_name", "status", "execution_seconds", "observation_bytes")
+    # Preserve the exact report shape when auditing pre-R4 databases.
+    if calls and "formatted_bytes" in calls[0].keys():
+        fields += ("formatted_bytes",)
     task["tool_calls"] = [{k: c[k] if k in c.keys() else None for k in fields} for c in calls]
     task["tool_totals"] = tool_summary(task["tool_calls"])
     task["by_tool"] = tool_breakdown(task["tool_calls"])
@@ -52,7 +55,7 @@ def summarize(conn, task_id):
     for turn in turns:
         strategy = task["strategy"]
         keep = WINDOW if strategy == "mask-2" else max(WINDOW, previous)
-        if strategy != "baseline" and any(
+        if strategy not in FULL_HISTORY and any(
             strategy != "keep-reads" or c["tool_name"] != "read_file" or c["status"] != "executed"
             for c in observations[:-keep]
         ):

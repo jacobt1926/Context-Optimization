@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 from openai import APITimeoutError, OpenAI, OpenAIError
 
 import database
-from context_manager import build_context
+from context_manager import build_context, compact_search
 from metrics import calculate_cost
 from tool_registry import execute_tool, tool_schemas
 
@@ -110,7 +110,7 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
             with conn:
                 turn_id = database.log_turn(conn, task_id, turn, metrics, costs, context_time, api_time)
                 for call in calls:
-                    execution_seconds = observation_bytes = None
+                    execution_seconds = observation_bytes = formatted_bytes = None
                     if state != "completed":
                         status = "requested"
                     elif calls_used >= max_tool_calls:
@@ -132,12 +132,16 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
                             read_positions.add(len(history) + len(response.output) + len(outputs))
                         text = output if isinstance(output, str) else json.dumps(output)
                         observation_bytes = len(text.encode("utf-8"))
+                        if strategy == "compact-search" and call.name == "search_files" and status == "executed":
+                            text = compact_search(output, text)
+                        formatted_bytes = len(text.encode("utf-8"))
                         outputs.append({
                             "type": "function_call_output", "call_id": call.call_id,
                             "output": text,
                         })
                     database.log_tool_call(conn, turn_id, call.call_id, call.name, call.arguments, status,
-                                           execution_seconds=execution_seconds, observation_bytes=observation_bytes)
+                                           execution_seconds=execution_seconds, observation_bytes=observation_bytes,
+                                           formatted_bytes=formatted_bytes)
 
             if state != "completed":
                 result.status = "incomplete" if state == "incomplete" else "api_error"
