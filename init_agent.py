@@ -10,7 +10,8 @@ from openai import APITimeoutError, OpenAI, OpenAIError
 import database
 from context_manager import build_context, compact_search
 from metrics import calculate_cost
-from tool_registry import execute_tool, tool_schemas
+from read_policy import ReadPolicy
+from tool_registry import execute_tool, structural_schemas, tool_schemas
 
 MODEL = "gpt-6-luna"
 EXPERIMENTS = Path(__file__).resolve().parent / "experiments"
@@ -24,6 +25,7 @@ class TaskResult:
     success: int | None = None
     error: str | None = None
     hidden_on_arrival: list[str] = field(default_factory=list)
+    selections: list[dict] = field(default_factory=list)
 
 
 def send_prompt(client, history, strategy="baseline", model=MODEL, *, batch_size=0, read_positions=()):
@@ -32,7 +34,8 @@ def send_prompt(client, history, strategy="baseline", model=MODEL, *, batch_size
     if strategy == "keep-reads" and any(context[i] != history[i] for i in read_positions):
         raise RuntimeError("Successful file read hidden from outgoing request")
     sent = time.perf_counter()
-    response = client.responses.create(model=model, input=context, tools=tool_schemas)
+    schemas = structural_schemas if strategy == "structural-read" else tool_schemas
+    response = client.responses.create(model=model, input=context, tools=schemas)
     elapsed = time.perf_counter() - sent
     # Compare the actual outgoing payload with the raw batch, including empty results.
     hidden = [history[i]["call_id"] for i in range(-batch_size, 0)
@@ -90,6 +93,7 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
     start = time.perf_counter()
     task_id = database.create_task(conn, prompt, strategy, model)
     result = TaskResult(task_id, "error")
+    policy = ReadPolicy(prompt) if strategy == "structural-read" else None
     calls_used = 0
     batch_size = 0
     read_positions = set()
@@ -104,6 +108,7 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
                 display_metrics(metrics, costs, context_time, api_time, context_time + api_time)
             calls = [item for item in response.output if item.type == "function_call"]
             outputs = []
+            pending_searches = []
             limited = False
             state = getattr(response, "status", "completed")
             # Never keep a write transaction open across model requests.
@@ -122,7 +127,10 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
                         if verbose:
                             print(f"[Turn {turn}] Tool: {call.name}")
                         tool_start = time.perf_counter()
-                        output = execute_tool(call.name, call.arguments)
+                        if policy and call.name == "read_file":
+                            output = execute_tool(call.name, call.arguments, structural=True)
+                        else:
+                            output = execute_tool(call.name, call.arguments)
                         execution_seconds = time.perf_counter() - tool_start
                         failed = isinstance(output, dict) and isinstance(output.get("error"), str)
                         status = "error" if failed else "executed"
@@ -132,8 +140,18 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
                             read_positions.add(len(history) + len(response.output) + len(outputs))
                         text = output if isinstance(output, str) else json.dumps(output)
                         observation_bytes = len(text.encode("utf-8"))
-                        if strategy == "compact-search" and call.name == "search_files" and status == "executed":
+                        if status == "executed" and policy and call.name == "read_file":
+                            args = json.loads(call.arguments)
+                            selection, origin = policy.choose(text, args["path"], args.get("symbol"))
+                            text = selection.text
+                            execution_seconds = time.perf_counter() - tool_start
+                            result.selections.append(dict(call_id=call.call_id, origin=origin,
+                                                          reason=selection.reason))
+                        if status == "executed" and call.name == "search_files" and (
+                                strategy == "compact-search" or policy):
                             text = compact_search(output, text)
+                            if policy:
+                                pending_searches.append((json.loads(call.arguments)["query"], output))
                         formatted_bytes = len(text.encode("utf-8"))
                         outputs.append({
                             "type": "function_call_output", "call_id": call.call_id,
@@ -146,6 +164,9 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
             if state != "completed":
                 result.status = "incomplete" if state == "incomplete" else "api_error"
                 break
+            # Other calls in this response cannot see these results yet.
+            for query, hits in pending_searches:
+                policy.observe(query, hits)
             history.extend(response.output)
             history.extend(outputs)
             batch_size = len(outputs)

@@ -44,3 +44,45 @@ for size. This replay cannot measure API savings, new calls or answer quality.
 Next, inspect evidence beyond anchors and compare explicit symbol choices from
 prior search results on development tasks. Freeze a selector, threshold, fresh
 questions, budget and stopping rule before live comparison with R4.
+
+## Integrated R5 development runner
+
+The structural pair compares compact-search and structural-read in alternating
+order within evidence groups. Both keep full history and use R4 compact searches.
+Only R5 offers the optional read_file symbol string. An explicit name selects
+a top-level function or class. An empty string requests the full file. Omission
+uses a unique prompt name first. With no prompt match, two distinct prior
+queries must have hits in this file, all within one definition. Results in
+the current batch are invisible to the selector. Each task starts fresh.
+Selections are labeled as partial files and count the label toward the 70%
+byte limit. The report records origin and fallback reason by call ID. For R5
+reads, execution time includes selection, observation_bytes counts the full
+file and formatted_bytes counts the actual returned text.
+
+Run these offline from the project root with the original database and checkout.
+
+```powershell
+python -B -m unittest discover -s tests
+python -B -m analysis.replay_search experiments/live-lerobot-study-20261226T062632814559Z/runs.db C:\Users\jacob\lerobot
+python -B -m benchmarks --suite lerobot-study --repo C:\Users\jacob\lerobot --strategy structural --repeats 2 --seed 42
+```
+
+The second command reconstructs hits from prior successful substring searches
+against the pinned files. The last command runs a separate scripted comparison,
+including the tool schema in request size. Scripted reads omit the symbol.
+Neither measures what an agent will choose in live inference.
+
+### Development replay with the partial-file label
+
+| R4 compact-search traces | Shortened / 221 | File bytes saved | Carried bytes saved | Checked anchors retained |
+|---|---:|---:|---:|---:|
+| Prompt only | 43 | 272,352 | 351,624 | 40/40 |
+| Prompt plus search | 48 | 341,201 | 474,388 | 45/45 |
+
+A single matching search lost seven anchors across both arms. Requiring two
+distinct queries was selected after inspecting these development results.
+Across 449 reads the revised rule shortened 98 and kept 91/91 checked anchors.
+Seven shortened reads had no recorded anchor. Multiple anchors per file,
+new questions and actual agent behavior need separate validation. This branch
+changes the source fingerprint and cannot claim frozen v4 results. Use
+0aa24aa for the historical runner. The R5 protocol is still exploratory.

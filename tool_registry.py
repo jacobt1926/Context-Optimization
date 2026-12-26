@@ -1,5 +1,6 @@
 from tools import read_file, search_files, list_directory
 import json
+from copy import deepcopy
 
 tool_registry = {
     "read_file": read_file,
@@ -66,7 +67,17 @@ tool_schemas = [
 ]
 
 
-def execute_tool(name, arguments):
+structural_schemas = deepcopy(tool_schemas)
+_read = next(tool for tool in structural_schemas if tool["name"] == "read_file")
+_read["strict"] = False
+_read["description"] = "Read a file. Python reads may return an excerpt with local dependencies."
+_read["parameters"]["properties"]["symbol"] = {
+    "type": "string",
+    "description": "Top-level Python function or class. Omit for auto selection, empty string for full file.",
+}
+
+
+def execute_tool(name, arguments, *, structural=False):
     if not isinstance(name, str) or name not in tool_registry:
         return {"error": "Unknown tool."}
 
@@ -78,7 +89,8 @@ def execute_tool(name, arguments):
     if not isinstance(arguments, dict):
         return {"error": "Expected a JSON object."}
 
-    schema = next(tool for tool in tool_schemas if tool["name"] == name)
+    schemas = structural_schemas if structural else tool_schemas
+    schema = next(tool for tool in schemas if tool["name"] == name)
     params = schema["parameters"]
     if not arguments.keys() >= set(params["required"]):
         return {"error": "Missing required argument."}
@@ -87,6 +99,10 @@ def execute_tool(name, arguments):
     if not all(isinstance(value, str) for value in arguments.values()):
         return {"error": "All tool arguments must be strings."}
 
+    # Retrieve once through the usual path checks. Selection happens after
+    # execution so raw bytes and formatted bytes are independently auditable.
+    if structural and name == "read_file":
+        arguments.pop("symbol", None)
     call_func = tool_registry[name]
 
     return call_func(**arguments)

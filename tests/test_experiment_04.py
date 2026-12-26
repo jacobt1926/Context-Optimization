@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from analysis.experiment_04 import ARMS, save_analysis, search_stats
-from benchmarks.__main__ import matches_protocol, run_suite, schedule
+from benchmarks.__main__ import PROTOCOL_V4, matches_protocol, run_suite, schedule
 from benchmarks.cases import STUDY
 from benchmarks.report import summarize
 from context_manager import compact_search, unpack_search
@@ -22,6 +22,9 @@ def search(key):
     item.name = "search_files"
     item.arguments = json.dumps({"query": "calculate_total"})
     return item
+
+
+V4_DIGEST = json.loads(PROTOCOL_V4.read_text(encoding="utf-8"))["runner_sha256"]
 
 
 class CompactionTests(unittest.TestCase):
@@ -72,7 +75,9 @@ class CompactionTests(unittest.TestCase):
             self.assertEqual(search_stats([summarize(db, result.task_id)])["searches"], 0)
 
     def test_protocol_and_balance(self):
-        self.assertTrue(matches_protocol("lerobot-study", "compaction", 4, 42))
+        self.assertFalse(matches_protocol("lerobot-study", "compaction", 4, 42))
+        with patch("benchmarks.__main__.code_fingerprint", return_value=V4_DIGEST):
+            self.assertTrue(matches_protocol("lerobot-study", "compaction", 4, 42))
         self.assertFalse(matches_protocol("lerobot-study", "compaction", 3, 42))
         with patch("benchmarks.__main__.STOP_USD", 1):
             self.assertFalse(matches_protocol("lerobot-study", "compaction", 4, 42))
@@ -85,6 +90,8 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual(set(Counter((r, c.group, a) for r, c, a in first).values()), {4})
         self.assertEqual(set(Counter((c.name, a) for _, c, a in first).values()), {2})
 
+    # Exercise the historical auditor with a simulated v4 identity only in this test.
+    @patch("benchmarks.__main__.code_fingerprint", new=lambda: V4_DIGEST)
     def test_mock_live_and_audit(self):
         client = Mock()
         answers = {c.prompt: json.dumps(c.expected) for c in STUDY}

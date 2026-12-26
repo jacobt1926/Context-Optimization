@@ -12,10 +12,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 from openai import OpenAI, __version__ as sdk_version
 
-from context_manager import FULL_HISTORY, STRATEGIES
+from context_manager import STRATEGIES
 from database import initialize_database
 from init_agent import EXPERIMENTS, MODEL, run_task
 from metrics import pricing
+from read_policy import THRESHOLD
 from .cases import SUITES
 from .replay import Replay
 from .report import aggregate, compare, summarize
@@ -30,7 +31,8 @@ PROTOCOL = ROOT / "benchmarks" / "phase_a_v1.json"
 PROTOCOL_V2 = PROTOCOL.with_name("phase_a_v2.json")
 PROTOCOL_V3 = PROTOCOL.with_name("phase_a_v3.json")
 PROTOCOL_V4 = PROTOCOL.with_name("phase_a_v4.json")
-PAIRS = {"paired": ("baseline", "mask-2"), "compaction": FULL_HISTORY}
+PAIRS = {"paired": ("baseline", "mask-2"), "compaction": ("baseline", "compact-search"),
+         "structural": ("compact-search", "structural-read")}
 TRIPLETS = {
     "three-way": ("baseline", "mask-2", "mask-2-batch"),
     "retention": ("baseline", "mask-2-batch", "keep-reads"),
@@ -41,7 +43,8 @@ REPLAY_BATCH = 4
 
 def code_fingerprint():
     files = [ROOT / name for name in ("init_agent.py", "tools.py", "tool_registry.py",
-                                     "context_manager.py", "database.py", "metrics.py")]
+                                     "context_manager.py", "database.py", "metrics.py",
+                                     "structural_read.py", "read_policy.py")]
     files.extend(sorted((ROOT / "benchmarks").glob("*.py")))
     digest = hashlib.sha256()
     for path in files:
@@ -102,7 +105,7 @@ def schedule(cases, repetitions, strategy, seed):
                 arms = cycle[start:] + cycle[:start]
             elif strategy in PAIRS:
                 arms = PAIRS[strategy]
-                position = group_indices[index] if strategy == "compaction" else index
+                position = group_indices[index] if strategy in ("compaction", "structural") else index
                 if (position + repetition + seed) % 2:
                     arms = arms[::-1]
             else:
@@ -118,8 +121,9 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
     batch = REPLAY_BATCH if three_way else 1
     pair = PAIRS.get(strategy)
     width = 3 if three_way else 2 if pair else 1
-    guarded = live and (three_way or strategy in ("compaction", "compact-search"))
-    search_first = strategy in ("compaction", "compact-search")
+    structural = strategy in ("structural", "structural-read")
+    search_first = structural or strategy in ("compaction", "compact-search")
+    guarded = live and (three_way or search_first)
     model = MODEL if live else "scripted-replay"
     config = dict(mode="live" if live else "offline", model=model, sdk=sdk_version,
                   suite=suite_name, revision=suite.revision, files=suite.files, strategy=strategy,
@@ -129,6 +133,9 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
                   replay_batch_size=None if live else batch,
                   stop_after_attempt_usd=STOP_USD if guarded else None,
                   pricing_usd_per_million=pricing if live else None)
+    if structural:
+        config["read_threshold"] = THRESHOLD
+        config["selector"] = "explicit-or-prompt-or-two-queries"
     results = []
     plan = list(schedule(suite.cases, repeats, strategy, seed))
     config["planned"] = len(plan)
@@ -141,6 +148,8 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
                           grader=case.grade if live else None)
         row = summarize(conn, result.task_id)
         row.update(case=case.name, group=case.group, repetition=rep, error_type=result.error)
+        if arm == "structural-read":
+            row["selections"] = result.selections
         row["position"] = index % width + 1
         row["hidden_on_arrival"] = result.hidden_on_arrival
         row["first_presentations"] = sum(c["turn_number"] < row["turns"] and c["status"] != "requested"
@@ -180,9 +189,9 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
             report["stop_reason"] = result.error or result.status
         elif arm != "mask-2" and result.hidden_on_arrival:
             report["stop_reason"] = "Unexpected hidden output on first presentation"
-        elif strategy == "compaction" and row["masked_requests"]:
+        elif search_first and row["masked_requests"]:
             report["stop_reason"] = "Unexpected masking in full history"
-        elif live and strategy == "compaction" and row["served_model"] not in (None, model):
+        elif live and search_first and row["served_model"] not in (None, model):
             report["stop_reason"] = "Unexpected served model"
         elif guarded and row["total_cost"] is None:
             report["stop_reason"] = "Unknown cost"
@@ -195,7 +204,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
             print(f"Stopped: {report['stop_reason']}. Partial results only.")
             break
     if not live and pair and "stop_reason" not in report:
-        full = totals["baseline"]["request_bytes"]
+        full = totals[pair[0]]["request_bytes"]
         candidate = totals[pair[1]]["request_bytes"]
         print(f"Scripted request size: {full:,} vs {candidate:,} bytes ({1 - candidate/full:.1%} reduction).")
     return report
