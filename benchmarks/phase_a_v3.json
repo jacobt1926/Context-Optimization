@@ -1,0 +1,62 @@
+{
+  "id": "phase_a_v3",
+  "runner_sha256": "ccc47192bc4ec08c3300773b2d02ee7851b02e7af046e9ab1a095fa2b0622360",
+  "base_commit": "bfb86623a94b49a6179afbcf6c0bf8507756dc14",
+  "strategies": [
+    "baseline",
+    "mask-2-batch",
+    "keep-reads"
+  ],
+  "offline_batch_size": 4,
+  "stop_after_attempt_usd": 0.75,
+  "model": "gpt-6-luna",
+  "openai_sdk": "3.74.1",
+  "max_turns": 12,
+  "max_tool_calls": 12,
+  "timeout_seconds": 60,
+  "max_retries": 0,
+  "window_outputs": 2,
+  "pricing_usd_per_million": {
+    "ordinary input": 0.1,
+    "cached input": 0.01,
+    "cache writes": 0.125,
+    "output": 0.5
+  },
+  "tool_time": "perf_counter seconds around execute_tool",
+  "observation_size": "UTF-8 bytes of original function_call_output.output",
+  "runs": {
+    "lerobot-study": {
+      "revision": "53feaef37b67e8f4c23b6953e880ff535e39d6fe",
+      "files": 922,
+      "cases": [
+        "resume",
+        "interpolation",
+        "scaling",
+        "tracking",
+        "images",
+        "rtc",
+        "sharding",
+        "codec",
+        "socket",
+        "depth",
+        "connection",
+        "evaluation",
+        "frames",
+        "storage",
+        "features",
+        "compile",
+        "calibration",
+        "leader",
+        "realsense",
+        "streaming",
+        "diffusion_frames",
+        "postprocess",
+        "schedule",
+        "parallel"
+      ],
+      "strategy": "retention",
+      "repeats": 3,
+      "seed": 42
+    }
+  }
+}

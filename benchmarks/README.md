@@ -1,6 +1,6 @@
 # Does masking older tool outputs save money without losing correct answers?
 
-**Phase A - repository comprehension.** [Experiment 1](../analysis/experiment_01.md) and [Experiment 2](../analysis/experiment_02.md) are complete. In the 216-attempt second study, preserving the newest batch halved successful rereads relative to keeping only two outputs. Full history still solved the most attempts at the lowest estimated cost. The next phases are bug diagnosis and then patch generation with hidden tests.
+**Phase A - repository comprehension.** [Experiment 1](../analysis/experiment_01.md) and [Experiment 2](../analysis/experiment_02.md) found that masking older outputs hurt multi-file performance. In [Experiment 3](../analysis/experiment_03.md), retaining successful reads matched full history at 64/72 solves and eliminated repeat file requests. It used 14.9% fewer input tokens but cost 22.6% more. Full history remains the cheapest control. The next phases are bug diagnosis and then patch generation with hidden tests.
 
 The current agent can inspect code, search and list files. This study measures answers to repository questions. Claims about fixing bugs require a later agent with edits, isolated test execution and hidden regression tests.
 
@@ -26,7 +26,7 @@ python -B -m benchmarks --suite lerobot-study --repo "$HOME\lerobot" --repeats 2
 
 The first suite uses nine Python files at agent commit `85b1188809fbf61708a6096462eca4e0eb8f6f28`. It includes a two-read control. The second extracts 922 regular Python files under `src/lerobot` and `tests` from [LeRobot at 53feaef](https://github.com/huggingface/lerobot/tree/53feaef37b67e8f4c23b6953e880ff535e39d6fe). Both require the respective Git objects locally. The tools see only a temporary source snapshot. The benchmark never imports or executes the target code. Working-tree edits, credentials, Git metadata, benchmark scripts and answer keys stay outside that snapshot.
 
-The paired scripts read one file per turn. The three-way replay groups up to four reads per turn. Both end with a final request. Replay sums compact UTF-8 JSON for the input and tool definitions on every request. It has no model reasoning, independent search, real answers or billed usage. Scoring and price remain null. File order and size matter.
+The paired scripts read one file per turn. Both three-strategy replays group up to four reads per turn. All end with a final request. Replay sums compact UTF-8 JSON for the input and tool definitions on every request. It has no model reasoning, independent search, real answers or billed usage. Scoring and price remain null. File order and size matter.
 
 ## Reading the Experiment 1 offline results
 
@@ -68,12 +68,12 @@ The live model gets the question and required JSON keys only. Grade the whole ob
 
 ## Frozen Phase A settings
 
-`phase_a_v2.json` pins the Experiment 2 code fingerprint, model alias, SDK version, prices, repository revision, task IDs, ordering seed, limits, strategies and repetitions. Use `--frozen` to reject drift before any model request. Other configurations are exploratory and report a null protocol. The model alias cannot guarantee an identical provider backend. Check the returned model names. To reproduce the frozen v1 runner, use commit `c6c5c59` with the original `phase_a_v1.json`. The current analysis still audits v1 logs.
+`phase_a_v3.json` pins the Experiment 3 code fingerprint, model alias, SDK version, prices, repository revision, task IDs, ordering seed, limits, strategies and repetitions. Use `--frozen` to reject drift before any model request. Other configurations are exploratory and report a null protocol. The model alias cannot guarantee an identical provider backend. Check the returned model names. To reproduce the frozen v1 or v2 runners use commit `c6c5c59` or `bfb8662`, respectively. The current analysis still audits both sets of logs.
 
 This command verifies the frozen configuration offline. Adding `--live` incurs API charges.
 
 ```powershell
-python -B -m benchmarks --suite lerobot-study --repo "$HOME\lerobot" --strategy three-way --repeats 3 --frozen
+python -B -m benchmarks --suite lerobot-study --repo "$HOME\lerobot" --strategy retention --repeats 3 --frozen
 ```
 
 ## Experiment 1 paired study design

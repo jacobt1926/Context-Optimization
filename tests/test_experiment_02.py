@@ -10,14 +10,16 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from analysis.experiment_02 import analyze, repeat_requests, trace
-from benchmarks.__main__ import matches_protocol, run_suite, schedule
+from benchmarks.__main__ import PROTOCOL_V2, matches_protocol, run_suite, schedule
 from benchmarks.cases import STUDY
 from benchmarks.replay import Replay
 from benchmarks.report import summarize
-from context_manager import STRATEGIES, build_context
+from context_manager import build_context
 from database import initialize_database
 from init_agent import run_task
 from tests.test_benchmarks import reply
+
+STRATEGIES = tuple(json.loads(PROTOCOL_V2.read_text(encoding="utf-8"))["strategies"])
 
 
 class BatchTests(unittest.TestCase):
@@ -82,7 +84,8 @@ class BatchTests(unittest.TestCase):
                          {"executed_visible": 1, "blocked_visible": 2})
 
     def test_frozen_schedule(self):
-        self.assertTrue(matches_protocol("lerobot-study", "three-way", 3, 42))
+        # The current runner must never mark a run as the original v2 study.
+        self.assertFalse(matches_protocol("lerobot-study", "three-way", 3, 42))
         self.assertFalse(matches_protocol("lerobot-study", "three-way", 2, 42))
         with patch("benchmarks.__main__.STOP_USD", 1):
             self.assertFalse(matches_protocol("lerobot-study", "three-way", 3, 42))

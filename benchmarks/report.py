@@ -1,7 +1,7 @@
 """Summarize one task at a time. Never multiply token counts by the number of calls."""
 import json
 import posixpath
-from collections import Counter
+from collections import Counter, defaultdict
 from statistics import median
 
 from context_manager import WINDOW
@@ -42,16 +42,24 @@ def summarize(conn, task_id):
     task["by_tool"] = tool_breakdown(task["tool_calls"])
     # Benchmark history is fresh. Each completed call supplies one observation
     # starting on the next request, even if several arrived in the same turn.
-    counts = Counter(c["turn_id"] for c in calls if c["status"] != "requested")
-    observations = 0
+    batches = defaultdict(list)
+    for call in calls:
+        if call["status"] != "requested":
+            batches[call["turn_id"]].append(call)
+    observations = []
     previous = 0
     task["masked_requests"] = 0
     for turn in turns:
-        keep = max(WINDOW, previous) if task["strategy"] == "mask-2-batch" else WINDOW
-        if task["strategy"] != "baseline" and observations > keep:
+        strategy = task["strategy"]
+        keep = WINDOW if strategy == "mask-2" else max(WINDOW, previous)
+        if strategy != "baseline" and any(
+            strategy != "keep-reads" or c["tool_name"] != "read_file" or c["status"] != "executed"
+            for c in observations[:-keep]
+        ):
             task["masked_requests"] += 1
-        previous = counts[turn["turn_id"]]
-        observations += previous
+        batch = batches[turn["turn_id"]]
+        previous = len(batch)
+        observations.extend(batch)
     for status in ("executed", "blocked", "error"):
         task["calls_" + status] = sum(c["status"] == status for c in calls)
     paths = [posixpath.normpath(json.loads(c["arguments"])["path"].replace("\\", "/"))

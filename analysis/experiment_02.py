@@ -9,34 +9,45 @@ from itertools import groupby
 from pathlib import Path
 
 from analysis.experiment_01 import audit, intervals
-from benchmarks.__main__ import PROTOCOL_V2
+from benchmarks.__main__ import PROTOCOL_V2, TRIPLETS
 from benchmarks.report import aggregate, compare
-from context_manager import STRATEGIES, build_context
+from context_manager import build_context
+
+V2_ARMS = TRIPLETS["three-way"]
 
 
-def trace(row, strategy):
-    """Use unique stand-ins for result bodies. Exclude batches without a next request."""
+def presentations(row, strategy):
+    """Rebuild requests with stand-ins, omitting batches without a next request."""
     history = []
-    hidden = []
-    masked = 0
+    positions = set()
     for turn, calls in groupby(row["tool_calls"], key=lambda c: c["turn_number"]):
         if turn >= row["turns"]:
             break
-        batch = [{"type": "function_call_output", "call_id": c["call_id"], "output": c["call_id"]}
-                 for c in calls if c["status"] != "requested"]
+        batch = [c for c in calls if c["status"] != "requested"]
         if not batch:
             continue
-        history.extend(batch)
-        sent = build_context(history, strategy, batch_size=len(batch))
-        masked += sent != history
-        hidden.extend(raw["call_id"] for raw, item in zip(batch, sent[-len(batch):]) if raw != item)
-    return len(history), hidden, masked
+        for c in batch:
+            if c["tool_name"] == "read_file" and c["status"] == "executed":
+                positions.add(len(history))
+            history.append(dict(type="function_call_output", call_id=c["call_id"], output=c["call_id"]))
+        sent = build_context(history, strategy, batch_size=len(batch), read_positions=positions)
+        yield batch, {i for i, item in enumerate(sent) if item != history[i]}
+
+
+def trace(row, strategy):
+    hidden = []
+    masked = count = 0
+    for batch, omitted in presentations(row, strategy):
+        masked += bool(omitted)
+        hidden.extend(c["call_id"] for i, c in enumerate(batch, count) if i in omitted)
+        count += len(batch)
+    return count, hidden, masked
 
 
 def replay_v1(rows):
     masked = [r for r in rows if r["strategy"] == "mask-2"]
     summary = {}
-    for arm in STRATEGIES:
+    for arm in V2_ARMS:
         results = [trace(r, arm) for r in masked]
         summary[arm] = dict(attempts=len(results), first_presentations=sum(n for n, _, _ in results),
                             hidden_on_arrival=sum(len(ids) for _, ids, _ in results),
@@ -45,8 +56,8 @@ def replay_v1(rows):
     return summary
 
 
-def totals(rows):
-    return {arm: aggregate([r for r in rows if r["strategy"] == arm]) for arm in STRATEGIES}
+def totals(rows, arms):
+    return {arm: aggregate([r for r in rows if r["strategy"] == arm]) for arm in arms}
 
 
 def repeat_requests(calls, strategy, window):
@@ -78,12 +89,13 @@ def repeat_requests(calls, strategy, window):
     return counts
 
 
-def repeat_audit(directory, rows):
+def repeat_audit(directory, rows, protocol=PROTOCOL_V2):
     """Exploratory follow-up. Don't read the live database during collection."""
     uri = (directory / "runs.db").resolve().as_uri() + "?mode=ro"
-    window = json.loads(PROTOCOL_V2.read_text(encoding="utf-8"))["window_outputs"]
+    lock = json.loads(protocol.read_text(encoding="utf-8"))
+    window = lock["window_outputs"]
     results = {arm: Counter(executed_hidden=0, executed_visible=0, blocked_hidden=0,
-                            blocked_visible=0, attempts=0, limit_attempts=0) for arm in STRATEGIES}
+                            blocked_visible=0, attempts=0, limit_attempts=0) for arm in lock["strategies"]}
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
         for row in rows:
@@ -101,7 +113,7 @@ def repeat_audit(directory, rows):
     return results
 
 
-def analyze(rows, planned):
+def analyze(rows, planned, arms=V2_ARMS):
     """Use the same complete triplets for every comparison, retaining limit hits."""
     for index, row in enumerate(rows):
         actual = row["first_presentations"], row["hidden_on_arrival"], row["masked_requests"]
@@ -118,12 +130,12 @@ def analyze(rows, planned):
                    unmatched_attempts=len(rows) - len(matched))
     if not matched:
         return summary
-    summary["totals"] = totals(matched)
+    summary["totals"] = totals(matched, arms)
     for key in ("group", "position", "repetition"):
-        summary["by_" + key] = {k: totals([r for r in matched if r[key] == k])
+        summary["by_" + key] = {k: totals([r for r in matched if r[key] == k], arms)
                                 for k in sorted({r[key] for r in matched})}
-    candidate = "mask-2-batch"
-    for control in ("baseline", "mask-2"):
+    candidate = arms[-1]
+    for control in arms[:-1]:
         controls = [r for r in matched if r["strategy"] == control]
         candidates = [r for r in matched if r["strategy"] == candidate]
         pairs = list(zip(controls, candidates))

@@ -6,6 +6,7 @@ import random
 from collections import Counter
 from contextlib import closing, nullcontext
 from datetime import datetime, timezone
+from itertools import combinations
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -27,6 +28,11 @@ TIMEOUT_SECONDS = 60
 MAX_RETRIES = 0
 PROTOCOL = ROOT / "benchmarks" / "phase_a_v1.json"
 PROTOCOL_V2 = PROTOCOL.with_name("phase_a_v2.json")
+PROTOCOL_V3 = PROTOCOL.with_name("phase_a_v3.json")
+TRIPLETS = {
+    "three-way": ("baseline", "mask-2", "mask-2-batch"),
+    "retention": ("baseline", "mask-2-batch", "keep-reads"),
+}
 STOP_USD = 0.75
 REPLAY_BATCH = 4
 
@@ -45,9 +51,9 @@ def code_fingerprint():
 def protocol_config():
     study = SUITES["lerobot-study"]
     return {
-        "id": "phase_a_v2", "runner_sha256": code_fingerprint(),
-        "base_commit": "974e0df574b22ee8434e6f18f05a26ac926237b6",
-        "strategies": list(STRATEGIES), "offline_batch_size": REPLAY_BATCH,
+        "id": "phase_a_v3", "runner_sha256": code_fingerprint(),
+        "base_commit": "bfb86623a94b49a6179afbcf6c0bf8507756dc14",
+        "strategies": list(TRIPLETS["retention"]), "offline_batch_size": REPLAY_BATCH,
         "stop_after_attempt_usd": STOP_USD,
         "model": MODEL, "openai_sdk": sdk_version, "max_turns": MAX_TURNS,
         "max_tool_calls": MAX_CALLS, "timeout_seconds": TIMEOUT_SECONDS,
@@ -56,13 +62,13 @@ def protocol_config():
         "tool_time": "perf_counter seconds around execute_tool",
         "observation_size": "UTF-8 bytes of original function_call_output.output",
         "runs": {"lerobot-study": dict(revision=study.revision, files=study.files,
-                                       cases=[c.name for c in study.cases], strategy="three-way",
+                                       cases=[c.name for c in study.cases], strategy="retention",
                                        repeats=3, seed=42)},
     }
 
 
 def matches_protocol(name, strategy, repeats, seed):
-    frozen = json.loads(PROTOCOL_V2.read_text(encoding="utf-8"))
+    frozen = json.loads(PROTOCOL_V3.read_text(encoding="utf-8"))
     spec = frozen["runs"].get(name)
     return (spec is not None and (strategy, repeats, seed) ==
             (spec["strategy"], spec["repeats"], spec["seed"]) and frozen == protocol_config())
@@ -77,14 +83,15 @@ def schedule(cases, repetitions, strategy, seed):
     offsets = Counter()
     groups = {}
     rotations = []
+    triplet = TRIPLETS.get(strategy, ())
     for case in order:
         group_offset = groups.setdefault(case.group, len(groups))
         i = offsets[case.group]
         offsets[case.group] += 1
-        rotations.append((group_offset + i // 2, STRATEGIES if i % 2 == 0 else STRATEGIES[::-1]))
+        rotations.append((group_offset + i // 2, triplet if i % 2 == 0 else triplet[::-1]))
     for repetition in range(repetitions):
         for index, case in enumerate(order):
-            if strategy == "three-way":
+            if triplet:
                 offset, cycle = rotations[index]
                 start = (offset + repetition) % len(cycle)
                 arms = cycle[start:] + cycle[:start]
@@ -101,7 +108,7 @@ def schedule(cases, repetitions, strategy, seed):
 def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None):
     suite = SUITES[suite_name]
     live = client is not None
-    three_way = strategy == "three-way"
+    three_way = strategy in TRIPLETS
     batch = REPLAY_BATCH if three_way else 1
     width = 3 if three_way else 2 if strategy == "paired" else 1
     model = MODEL if live else "scripted-replay"
@@ -109,7 +116,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
                   suite=suite_name, revision=suite.revision, files=suite.files, strategy=strategy,
                   repeats=repeats, seed=seed, max_turns=MAX_TURNS, max_calls=MAX_CALLS,
                   runner_sha256=code_fingerprint(), timeout_seconds=TIMEOUT_SECONDS, max_retries=MAX_RETRIES,
-                  protocol="phase_a_v2" if matches_protocol(suite_name, strategy, repeats, seed) else None,
+                  protocol="phase_a_v3" if matches_protocol(suite_name, strategy, repeats, seed) else None,
                   replay_batch_size=None if live else batch,
                   stop_after_attempt_usd=STOP_USD if live and three_way else None,
                   pricing_usd_per_million=pricing if live else None)
@@ -152,8 +159,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
             report["comparisons"] = {
                 f"{candidate}_vs_{control}": compare(
                     [r for r in results if r["strategy"] in (control, candidate)], control, candidate)
-                for control, candidate in (("baseline", "mask-2-batch"), ("mask-2", "mask-2-batch"),
-                                           ("baseline", "mask-2"))
+                for control, candidate in combinations(TRIPLETS[strategy], 2)
             }
         if strategy == "paired":
             report["comparison"] = compare(results)
@@ -188,7 +194,7 @@ def main():
     parser.add_argument("--repo", type=Path, help="Local Git checkout containing the pinned revision")
     parser.add_argument("--live", action="store_true", help="Use the paid API instead of replay")
     parser.add_argument("--frozen", action="store_true", help="Require the pinned Phase A settings and code")
-    parser.add_argument("--strategy", choices=(*STRATEGIES, "paired", "three-way"))
+    parser.add_argument("--strategy", choices=(*STRATEGIES, "paired", *TRIPLETS))
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -198,7 +204,7 @@ def main():
         parser.error("Specify --repo for this suite")
     strategy = args.strategy or ("baseline" if args.live else "paired")
     if args.frozen and not matches_protocol(args.suite, strategy, args.repeats, args.seed):
-        parser.error("Settings, source files or SDK differ from benchmarks/phase_a_v2.json")
+        parser.error("Settings, source files or SDK differ from benchmarks/phase_a_v3.json")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     mode = "live" if args.live else "offline"
     directory = EXPERIMENTS / f"{mode}-{args.suite}-{stamp}"

@@ -26,9 +26,11 @@ class TaskResult:
     hidden_on_arrival: list[str] = field(default_factory=list)
 
 
-def send_prompt(client, history, strategy="baseline", model=MODEL, *, batch_size=0):
+def send_prompt(client, history, strategy="baseline", model=MODEL, *, batch_size=0, read_positions=()):
     start = time.perf_counter()
-    context = build_context(history, strategy, batch_size=batch_size)
+    context = build_context(history, strategy, batch_size=batch_size, read_positions=read_positions)
+    if strategy == "keep-reads" and any(context[i] != history[i] for i in read_positions):
+        raise RuntimeError("Successful file read hidden from outgoing request")
     sent = time.perf_counter()
     response = client.responses.create(model=model, input=context, tools=tool_schemas)
     elapsed = time.perf_counter() - sent
@@ -90,11 +92,12 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
     result = TaskResult(task_id, "error")
     calls_used = 0
     batch_size = 0
+    read_positions = set()
     history.append({"role": "user", "content": prompt})
     try:
         for turn in range(1, max_turns + 1):
             response, context_time, api_time, hidden = send_prompt(
-                client, history, strategy, model, batch_size=batch_size)
+                client, history, strategy, model, batch_size=batch_size, read_positions=read_positions)
             result.hidden_on_arrival.extend(hidden)
             metrics, costs = extract_metrics(response.usage)
             if verbose:
@@ -124,6 +127,9 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
                         failed = isinstance(output, dict) and isinstance(output.get("error"), str)
                         status = "error" if failed else "executed"
                     if status != "requested":
+                        if strategy == "keep-reads" and call.name == "read_file" and status == "executed":
+                            # Record original history positions locally, outside the API payload.
+                            read_positions.add(len(history) + len(response.output) + len(outputs))
                         text = output if isinstance(output, str) else json.dumps(output)
                         observation_bytes = len(text.encode("utf-8"))
                         outputs.append({
