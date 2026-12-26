@@ -10,7 +10,7 @@ from openai import APITimeoutError, OpenAI, OpenAIError
 import database
 from context_manager import build_context, compact_search
 from metrics import calculate_cost
-from read_policy import ReadPolicy
+from read_policy import ADAPTIVE, STRUCTURAL, AdaptivePolicy, ReadPolicy
 from tool_registry import execute_tool, structural_schemas, tool_schemas
 
 MODEL = "gpt-6-luna"
@@ -34,7 +34,7 @@ def send_prompt(client, history, strategy="baseline", model=MODEL, *, batch_size
     if strategy == "keep-reads" and any(context[i] != history[i] for i in read_positions):
         raise RuntimeError("Successful file read hidden from outgoing request")
     sent = time.perf_counter()
-    schemas = structural_schemas if strategy == "structural-read" else tool_schemas
+    schemas = structural_schemas if strategy in STRUCTURAL else tool_schemas
     response = client.responses.create(model=model, input=context, tools=schemas)
     elapsed = time.perf_counter() - sent
     # Compare the actual outgoing payload with the raw batch, including empty results.
@@ -94,6 +94,8 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
     task_id = database.create_task(conn, prompt, strategy, model)
     result = TaskResult(task_id, "error")
     policy = ReadPolicy(prompt) if strategy == "structural-read" else None
+    if strategy in ADAPTIVE:
+        policy = AdaptivePolicy(prompt, early=strategy == "r6b")
     calls_used = 0
     batch_size = 0
     read_positions = set()
@@ -109,6 +111,7 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
             calls = [item for item in response.output if item.type == "function_call"]
             outputs = []
             pending_searches = []
+            pending_reads = []
             limited = False
             state = getattr(response, "status", "completed")
             # Never keep a write transaction open across model requests.
@@ -147,6 +150,9 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
                             execution_seconds = time.perf_counter() - tool_start
                             result.selections.append(dict(call_id=call.call_id, origin=origin,
                                                           reason=selection.reason))
+                            if strategy in ADAPTIVE:
+                                pending_reads.append((args["path"], selection.reason == "selected"))
+                                result.selections[-1]["symbol"] = args.get("symbol")
                         if status == "executed" and call.name == "search_files" and (
                                 strategy == "compact-search" or policy):
                             text = compact_search(output, text)
@@ -165,6 +171,8 @@ def run_task(conn, client, prompt, *, history=None, strategy="baseline", model=M
                 result.status = "incomplete" if state == "incomplete" else "api_error"
                 break
             # Other calls in this response cannot see these results yet.
+            for path, selected in pending_reads:
+                policy.record(path, selected)
             for query, hits in pending_searches:
                 policy.observe(query, hits)
             history.extend(response.output)

@@ -16,7 +16,7 @@ from context_manager import STRATEGIES
 from database import initialize_database
 from init_agent import EXPERIMENTS, MODEL, run_task
 from metrics import pricing
-from read_policy import THRESHOLD
+from read_policy import ADAPTIVE, STRUCTURAL, THRESHOLD
 from .cases import SUITES
 from .replay import Replay
 from .report import aggregate, compare, summarize
@@ -31,7 +31,7 @@ PROTOCOL = ROOT / "benchmarks" / "phase_a_v1.json"
 PROTOCOL_V2 = PROTOCOL.with_name("phase_a_v2.json")
 PROTOCOL_V3 = PROTOCOL.with_name("phase_a_v3.json")
 PROTOCOL_V4 = PROTOCOL.with_name("phase_a_v4.json")
-PAIRS = {"paired": ("baseline", "mask-2"), "compaction": ("baseline", "compact-search"),
+PAIRS = {"adaptive": ADAPTIVE, "paired": ("baseline", "mask-2"), "compaction": ("baseline", "compact-search"),
          "structural": ("compact-search", "structural-read")}
 TRIPLETS = {
     "three-way": ("baseline", "mask-2", "mask-2-batch"),
@@ -105,7 +105,7 @@ def schedule(cases, repetitions, strategy, seed):
                 arms = cycle[start:] + cycle[:start]
             elif strategy in PAIRS:
                 arms = PAIRS[strategy]
-                position = group_indices[index] if strategy in ("compaction", "structural") else index
+                position = group_indices[index] if strategy in ("compaction", "structural", "adaptive") else index
                 if (position + repetition + seed) % 2:
                     arms = arms[::-1]
             else:
@@ -121,7 +121,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
     batch = REPLAY_BATCH if three_way else 1
     pair = PAIRS.get(strategy)
     width = 3 if three_way else 2 if pair else 1
-    structural = strategy in ("structural", "structural-read")
+    structural = strategy in ("structural", "adaptive", *STRUCTURAL)
     search_first = structural or strategy in ("compaction", "compact-search")
     guarded = live and (three_way or search_first)
     model = MODEL if live else "scripted-replay"
@@ -136,6 +136,8 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
     if structural:
         config["read_threshold"] = THRESHOLD
         config["selector"] = "explicit-or-prompt-or-two-queries"
+    if strategy in ("adaptive", *ADAPTIVE):
+        config["selector"] = "r6-v1-definition-search-with-optional-first-read"
     results = []
     plan = list(schedule(suite.cases, repeats, strategy, seed))
     config["planned"] = len(plan)
@@ -148,7 +150,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
                           grader=case.grade if live else None)
         row = summarize(conn, result.task_id)
         row.update(case=case.name, group=case.group, repetition=rep, error_type=result.error)
-        if arm == "structural-read":
+        if arm in STRUCTURAL:
             row["selections"] = result.selections
         row["position"] = index % width + 1
         row["hidden_on_arrival"] = result.hidden_on_arrival
