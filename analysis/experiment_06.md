@@ -87,3 +87,47 @@ hit rules out the shortcut. Field matching can miss paraphrases and indirect
 mutations. Whole-class retention helped on tracking, where only some fields
 were named verbatim. Freeze these rules and check coverage on fresh questions
 before committing to a paid comparison.
+
+## Fresh development suite
+
+The new `lerobot-r6` suite keeps the LeRobot revision and the v2 selector
+fixed. Each evidence group has four new questions. The labels describe the
+authored evidence paths. An agent might find a different route. These are
+development cases on the same repository, with several shared modules.
+
+| Evidence files | Topics | R6b first reads shortened |
+|---|---|---:|
+| One | EMA validation, DDP flags, execution deadlines, recording UI | 3/4 |
+| Two | VQ scheduler boundary, TD-MPC optimizer, transforms, recording timer | 0/4 |
+| Three or four | Koch motors, OpenCV backend, SmolVLA tokens and schedule | 0/4 |
+
+All 26 path/anchor pairs were checked against 22 distinct files whose Git
+blob IDs matched the pinned tree. The keys were reviewed against the source.
+For example, VQ-BeT switches from a multiplier of 1.0 to 0.0 at 20,000
+steps and reaches 0.5 after another 250 steps of its 500-step warmup.
+SmolVLA scales 1,000 warmup steps by 15,000 / 30,000 to get 500.
+
+A local smoke test used the evidence files and a subset of the repository
+for searches. Two alternating passes completed 24 pairs (48 scripted attempts).
+The scripted client issues one reference search, then reads the specified
+paths in order. It never requests an explicit symbol or definition search.
+In one pass R6a returned 361,101 source bytes and R6b returned 320,425.
+The 40,676-byte difference (11.26%) comes from EMA, execution and recording
+UI. Each excerpt contained the requested values and any needed validation
+branch. DDP fell back on ambiguous bindings. Search bytes, prompts and
+repeated history are excluded. The second pass checks ordering, adding no
+independent questions. This does not estimate live accuracy or cost.
+
+To repeat offline against the complete 922-file checkout, run
+
+```powershell
+python -B -m benchmarks --suite lerobot-r6 --repo C:\Users\jacob\lerobot --strategy adaptive --repeats 2 --seed 42
+```
+
+A paired pilot could use the same schedule with the existing 12-turn and
+12-call caps and $0.75 estimated stop threshold checked after each attempt.
+Stop on runner errors and report incomplete pairs separately. Record actual
+early selections, recovery reads, paired solves and costs by group. A pilot
+can establish whether the shortcut fires under live navigation. Only three
+scripted questions differed, so reserve conclusions about quality for a
+larger study with separate baseline and compact-search controls.
