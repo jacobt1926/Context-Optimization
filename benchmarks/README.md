@@ -1,6 +1,8 @@
 # Does changing tool output save money without losing correct answers?
 
-[Experiment 4](../analysis/experiment_04.md) compares full history with a reversible search result format. Both strategies keep all history. Use the frozen v4 instructions below for new runs.
+[Experiment 5](../analysis/experiment_05.md) compares R4 with structural file reads. R5 saved 7.15% overall and solved 44/48 attempts against 46/48 for R4. The results vary by evidence group. This branch has a new runner fingerprint. Use commit 0aa24aa to reproduce the frozen R4 study below.
+
+[Experiment 4](../analysis/experiment_04.md) compares full history with a reversible search result format. Both strategies keep all history. 
 
 **Phase A - repository comprehension.** [Experiment 1](../analysis/experiment_01.md) and [Experiment 2](../analysis/experiment_02.md) found that masking older outputs hurt multi-file performance. In [Experiment 3](../analysis/experiment_03.md), retaining successful reads matched full history at 64/72 solves and eliminated repeat file requests. It used 14.9% fewer input tokens but cost 22.6% more. In Experiment 4, compact search solved 90/96 versus 88/96 for full history and cost 11.45% less. Three questions accounted for nearly all net savings. The 95% interval for savings includes zero, and the 15% cost target remains open. Full history remains the control for fresh-task validation. The next phases are bug diagnosis and then patch generation with hidden tests.
 

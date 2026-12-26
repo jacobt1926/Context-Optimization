@@ -1,7 +1,49 @@
-# R5 structural reads · offline prototype
+# R5 structural reads
+
+### Live comparison on December 26, 2026
+
+**R5 saved 29.0% on single-file questions and solved all 16 attempts. On questions requiring three or more evidence files, it cost 3.75% more and solved two fewer attempts.** The two-file group also saved money without losing solves. This pattern makes the scope of the evidence a useful hypothesis for the next experiment.
+
+| Evidence required | R4 solved | R5 solved | Change in estimated cost |
+|---|---:|---:|---:|
+| One file | 16/16 | 16/16 | −29.00% |
+| Two files | 16/16 | 16/16 | −13.21% |
+| Three or more files | 14/16 | 12/16 | +3.75% |
+| All questions | 46/48 | 44/48 | −7.15% |
+
+Each group contained eight distinct questions, each repeated twice. Groups describe the files used to establish the answer. An agent could read more or fewer files. The same 24 LeRobot questions helped develop the selector, so these subgroup results need independent validation.
+
+### What changed
+
+The control used R4 compact search. R5 added optional symbol selection and static extraction of Python classes or functions with same-file dependencies. Both arms kept full history, used GPT-6 Luna and had 12 turns and 12 tool calls per attempt. The runner alternated order across repetitions. All 48 pairs were included. The report matched the database, the planned schedule and the runner fingerprint. All 90 completed answers passed regrading.
+
+| Measure | R4 | R5 |
+|---|---:|---:|
+| Estimated API cost | $0.067030 | $0.062235 |
+| Cost per solve, including failed attempts | $0.001457 | $0.001414 |
+| Input tokens | 993,862 | 923,160 |
+| Output tokens | 12,977 | 12,212 |
+| Tool executions | 298 | 273 |
+| Executed file reads | 114 | 110 |
+| Rereads | 0 | 1 |
+| Tool or turn limits reached | 2 | 4 |
+
+R5 cost less in 30 of 48 pairs. Cost per solve fell 2.93%. Both arms solved 44 pairs and missed two. R4 alone solved postprocess in repetition one and schedule in repetition two. R5 reached the tool limit in both. Both strategies missed schedule in repetition one and leader in repetition two. The traces do not establish whether missing context caused the failures.
+
+Of 110 R5 reads, Luna requested a specific symbol 50 times. Of those, 24 returned excerpts, 14 exceeded the size budget, 10 lacked a unique supported target and two had ambiguous dependencies. Prompt matching supplied eight more excerpts. The two-query rule triggered once and fell back on size. The 32 excerpts reduced R5 file output by 250,626 bytes (18.45%) relative to returning the same files in full. One depth attempt reread video.py after an excerpt and solved the question. The database retained paths and queries but omitted symbol names. The report recorded selection reasons.
+
+### Uncertainty and decision
+
+Cost fell 7.15% overall and the solve rate fell 4.17 percentage points. The 95% bootstrap interval for cost savings ran from −3.36% to +17.37%. The interval for the solve-rate change ran from −10.42 to 0 percentage points. The analysis resampled whole questions within evidence groups, keeping repetitions together (10,000 draws, seed 42). R5 cost 4.87% more in the first repetition and 18.35% less in the second. A quality loss beyond five points remains plausible. This comparison cannot establish the original 15% savings target against full history.
+
+Keep R4 as the reference for retrieval changes. For R6, test whether the agent can recognize a localized request from the prompt and prior searches, then retain broader context when evidence spans files. Keep grading keys and evidence groups out of the selector. Log requested symbol names, review the lost solves and test whether automatic search selection adds value. Freeze fresh questions, the budget and stopping rule before another paid comparison. Include full history for a direct estimate of cumulative savings.
+
+Tested on commit 02367bc with SDK 3.74.1, seed 42, a 70% excerpt threshold and a $0.75 estimated stopping threshold. Combined estimated spend was $0.129265. The run was exploratory. Runner SHA-256 was ac0db1f1b6bbdbb65f26dfecdf15a84193afa29ad65fadf946a314af86900d12.
+
+## Offline prototype
 
 Can we shrink a Python read without asking the agent for another tool call?
-The live registry and v1–v4 protocols remain unchanged.
+The original prototype was offline. The integrated runner adds a separate R5 schema and retains the historical protocol files.
 
 Run from the project root with Python 3.12 and the LeRobot checkout at
 53feaef37b67e8f4c23b6953e880ff535e39d6fe. Keep the database private.
