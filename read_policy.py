@@ -63,12 +63,93 @@ _DEFINITION = re.compile(r"(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)\s*[:(]?")
 _BROAD = re.compile(r"\b(trace|follow|across|inherited|overrides?|callers?|dependencies)\b", re.I)
 
 
+def _tokens(text):
+    return " " + " ".join(re.findall(r"[^\W_]+", text.casefold())) + " "
+
+
+def _assignments(body):
+    values = defaultdict(list)
+    for stmt in body:
+        if isinstance(stmt, ast.AnnAssign):
+            targets = [stmt.target]
+        elif isinstance(stmt, ast.Assign):
+            targets = stmt.targets
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                values[target.id].append(stmt.value)
+    return values
+
+
+def _local_literal(value, constants, fields):
+    """Follow simple aliases only. Do not evaluate inspected Python."""
+    visited = set()
+    while isinstance(value, ast.Name):
+        name = value.id
+        bindings = constants.get(name, ())
+        if name in visited or name in fields or len(bindings) != 1:
+            return False
+        visited.add(name)
+        value = bindings[0]
+    return isinstance(value, ast.Constant)
+
+
+def _class_veto(node, body, question):
+    if node.bases or node.keywords or any(
+            not isinstance(d, ast.Name) or d.id != "dataclass" for d in node.decorator_list):
+        return "dependency"
+    fields = _assignments(node.body)
+    requested = {name for name in fields if _tokens(name) in question}
+    if not requested:
+        return "no-field"
+    for method in node.body:
+        if not isinstance(method, DEFINITIONS) or method.name not in ("__init__", "__post_init__"):
+            continue
+        for child in ast.walk(method):
+            if (isinstance(child, ast.Attribute) and child.attr in requested
+                    and isinstance(child.ctx, (ast.Store, ast.Del))):
+                return "initialization"
+            if isinstance(child, ast.Call):
+                fn = child.func
+                if (isinstance(fn, ast.Attribute) or
+                        isinstance(fn, ast.Name) and fn.id in ("setattr", "delattr") or
+                        any(isinstance(a, ast.Name) and a.id == "self" for a in child.args)):
+                    return "initialization"
+    constants = _assignments(body[:body.index(node)])
+    for name in requested:
+        if len(fields[name]) != 1 or not _local_literal(fields[name][0], constants, fields):
+            return "dependency"
+    return None
+
+
+def _function_veto(node, body):
+    # Inspect executable expressions separately from parameter and return types.
+    if node.decorator_list:
+        return "dependency"
+    constants = _assignments(body[:body.index(node)])
+    args = node.args
+    params = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+    for default in (*args.defaults, *args.kw_defaults):
+        if default is not None and not _local_literal(default, constants, {}):
+            return "dependency"
+    for stmt in node.body:
+        for child in ast.walk(stmt):
+            if isinstance(child, (*DEFINITIONS, ast.Call, ast.Import, ast.ImportFrom, ast.Attribute)):
+                return "dependency"
+            if (isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load)
+                    and child.id not in params and not _local_literal(child, constants, {})):
+                return "dependency"
+    return None
+
+
 class AdaptivePolicy:
     """Only completed batches contribute evidence. R6b adds a first-read shortcut."""
 
     def __init__(self, prompt, *, early=False):
         prompt = prompt.partition(" Return only a JSON object with these exact keys: ")[0]
         self.words = set(re.findall(r"\w+", prompt)) if early and not _BROAD.search(prompt) else set()
+        self.question = _tokens(prompt) if self.words else ""
         self.locations = defaultdict(set)
         self.reads = set()
         self.partial = set()
@@ -100,7 +181,8 @@ class AdaptivePolicy:
         if len(self.reads | focused | {path}) >= 3:
             return full("distributed")
         try:
-            nodes = [n for n in ast.parse(source).body if isinstance(n, DEFINITIONS)]
+            body = ast.parse(source).body
+            nodes = [n for n in body if isinstance(n, DEFINITIONS)]
         except (ValueError, SyntaxError, RecursionError):
             return full("parse")
         targets = [n for n in nodes if self.locations.get(n.name) == {(path, n.lineno)}]
@@ -114,14 +196,10 @@ class AdaptivePolicy:
         if symbol is not None and symbol != node.name:
             return full("conflict")
         if origin == "early":
-            # Conservative first pass. Reject inheritance, calls, decorators and
-            # unresolved loads, even if a name could be resolved elsewhere.
-            params = {a.arg for a in ast.walk(node) if isinstance(a, ast.arg)}
-            if (node.decorator_list or isinstance(node, ast.ClassDef) and (node.bases or node.keywords)
-                    or any(isinstance(n, (ast.Call, ast.Import, ast.ImportFrom, ast.Attribute))
-                           or isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
-                           and n.id not in params for n in ast.walk(node))):
-                return full("dependency")
+            veto = (_class_veto(node, body, self.question) if isinstance(node, ast.ClassDef)
+                    else _function_veto(node, body))
+            if veto:
+                return full(veto)
         result = _excerpt(source, node.name, threshold)
         if result.reason == "selected":
             result = Selection(result.text.replace(EXCERPT, "# Partial file (R6)\n", 1), "selected")

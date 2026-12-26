@@ -137,7 +137,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None)
         config["read_threshold"] = THRESHOLD
         config["selector"] = "explicit-or-prompt-or-two-queries"
     if strategy in ("adaptive", *ADAPTIVE):
-        config["selector"] = "r6-v1-definition-search-with-optional-first-read"
+        config["selector"] = "r6-v2-field-aware-first-read"
     results = []
     plan = list(schedule(suite.cases, repeats, strategy, seed))
     config["planned"] = len(plan)

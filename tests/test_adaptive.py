@@ -70,3 +70,38 @@ class AdaptiveTests(unittest.TestCase):
         self.assertEqual(set(report["totals"]), {"r6a", "r6b"})
         self.assertEqual(report["comparison"]["pairs"], 6)
         self.assertTrue(all("selections" in r and not r["masked_requests"] for r in report["tasks"]))
+
+    def test_field_alias_and_unrelated_call(self):
+        src = ("BASE = 60\nDEFAULT = BASE\n@dataclass\nclass Camera:\n"
+               "    max_fps: int = DEFAULT\n    timeout: float = fetch()\n" + "# pad\n" * 80)
+        p = AdaptivePolicy("Camera max FPS?", early=True)
+        result, origin = p.choose(src, "camera.py")
+        self.assertEqual((result.reason, origin), ("selected", "early"))
+        self.assertIn("BASE = 60\nDEFAULT = BASE", result.text)
+        for question in ("Camera timeout", "Camera max_fps and timeout", "Camera fps"):
+            self.assertEqual(AdaptivePolicy(question, early=True).choose(src, "x.py")[0].text, src)
+        self.assertEqual(AdaptivePolicy("Camera max FPS").choose(src, "x.py")[0].text, src)
+
+    def test_unresolved_or_rebound_defaults(self):
+        p = AdaptivePolicy("Camera fps", early=True)
+        for prefix in ("", "from other import RATE\n", "RATE = RATE\n",
+                       "RATE = 60\nRATE = 30\n", "RATE = get_rate()\n"):
+            src = prefix + "class Camera:\n    fps: int = RATE\n" + "# pad\n" * 80
+            self.assertEqual(p.choose(src, "x.py")[0].reason, "dependency")
+
+    def test_initialization(self):
+        p = AdaptivePolicy("Camera fps", early=True)
+        for action, expected in (("self.fps = 20", "initialization"),
+                                 ("setattr(self, 'fps', 30)", "initialization"),
+                                 ("self.configure()", "initialization"),
+                                 ("self.color = 'RGB'", "selected"),
+                                 ("assert self.fps > 0", "selected")):
+            src = ("@dataclass\nclass Camera:\n    fps: int = 60\n"
+                   "    def __post_init__(self):\n        " + action + "\n" + "# pad\n" * 80)
+            self.assertEqual(p.choose(src, "x.py")[0].reason, expected)
+
+    def test_annotated_function_and_budget(self):
+        src = "def scale(x: float) -> float:\n    return x * 2\n" + "# pad\n" * 80
+        p = AdaptivePolicy("What does scale do?", early=True)
+        self.assertEqual(p.choose(src, "x.py")[0].reason, "selected")
+        self.assertEqual(p.choose(src, "x.py", threshold=.01)[0].reason, "budget")
