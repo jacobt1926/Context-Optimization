@@ -1,6 +1,6 @@
 import json
 
-FULL_HISTORY = ("baseline", "compact-search", "structural-read", "r6a", "r6b")
+FULL_HISTORY = ("baseline", "compact-search", "structural-read", "r6a", "r6b", "r8")
 STRATEGIES = (*FULL_HISTORY, "mask-2", "mask-2-batch", "keep-reads")
 WINDOW = 2
 OMITTED = "[older tool output omitted]"

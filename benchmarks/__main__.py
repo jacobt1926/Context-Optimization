@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import random
+import time
 from collections import Counter
 from contextlib import closing, nullcontext
 from datetime import datetime, timezone
@@ -18,7 +19,8 @@ from init_agent import EXPERIMENTS, MODEL, run_task
 from metrics import pricing
 from read_policy import ADAPTIVE, STRUCTURAL, THRESHOLD
 from .cases import SUITES
-from .replay import Replay
+from outline_read import MAX_OUTLINE_BYTES, MIN_BYTES
+from .replay import OutlineReplay, Replay
 from .report import aggregate, compare, summarize
 from .snapshot import snapshot
 from . import validation
@@ -33,7 +35,8 @@ PROTOCOL_V2 = PROTOCOL.with_name("phase_a_v2.json")
 PROTOCOL_V3 = PROTOCOL.with_name("phase_a_v3.json")
 PROTOCOL_V4 = PROTOCOL.with_name("phase_a_v4.json")
 PROTOCOL_R7 = PROTOCOL.with_name("phase_a_r7.json")
-PAIRS = {"adaptive": ADAPTIVE, "paired": ("baseline", "mask-2"), "compaction": ("baseline", "compact-search"),
+PROTOCOL_R8 = PROTOCOL.with_name("phase_a_r8.json")
+PAIRS = {"r8": ("r6b", "r8"), "adaptive": ADAPTIVE, "paired": ("baseline", "mask-2"), "compaction": ("baseline", "compact-search"),
          "structural": ("compact-search", "structural-read")}
 TRIPLETS = {
     "r7": validation.ARMS,
@@ -47,7 +50,7 @@ REPLAY_BATCH = 4
 def code_fingerprint():
     files = [ROOT / name for name in ("init_agent.py", "tools.py", "tool_registry.py",
                                      "context_manager.py", "database.py", "metrics.py",
-                                     "structural_read.py", "read_policy.py")]
+                                     "structural_read.py", "read_policy.py", "outline_read.py")]
     files.extend(sorted((ROOT / "benchmarks").glob("*.py")))
     files.extend(sorted(validation.DATA.glob("*.json")))
     digest = hashlib.sha256()
@@ -87,7 +90,16 @@ def r7_config():
                 target_cost_reduction=0.15, max_solve_rate_loss=0.05)
 
 
+def r8_config():
+    return dict(r7_config(), id="phase_a_r8", strategies=list(PAIRS["r8"]),
+                selector="r6b-then-outline-v1", min_bytes=MIN_BYTES, max_outline_bytes=MAX_OUTLINE_BYTES,
+                offline_scenarios=["anchor-section", "full-recovery"])
+
+
 def matches_protocol(name, strategy, repeats, seed):
+    if name == "r8":
+        return ((strategy, repeats, seed) == ("r8", 2, 42) and PROTOCOL_R8.is_file()
+                and json.loads(PROTOCOL_R8.read_text(encoding="utf-8")) == r8_config())
     if name == "r7":
         return ((strategy, repeats, seed) == ("r7", 2, 42)
                 and PROTOCOL_R7.is_file()
@@ -113,10 +125,14 @@ def schedule(cases, repetitions, strategy, seed):
     group_indices = []
     triplet = TRIPLETS.get(strategy, ())
     for case in order:
-        group_offset = groups.setdefault(case.group, len(groups))
-        i = offsets[case.group]
-        offsets[case.group] += 1
-        group_indices.append(i)
+        key = (case.name.split("/")[0], case.group) if strategy == "r8" else case.group
+        group_offset = groups.setdefault(key, len(groups))
+        i = offsets[key]
+        offsets[key] += 1
+        # Five cases in each R8 stratum. Alternate which arm gets the extra
+        # first position so each repository starts 10/10 on both passes.
+        shift = validation.GROUPS.index(case.group) if strategy == "r8" else 0
+        group_indices.append(i + shift)
         rotations.append((group_offset + i // 2, triplet if i % 2 == 0 else triplet[::-1]))
     for repetition in range(repetitions):
         for index, case in enumerate(order):
@@ -126,7 +142,7 @@ def schedule(cases, repetitions, strategy, seed):
                 arms = cycle[start:] + cycle[:start]
             elif strategy in PAIRS:
                 arms = PAIRS[strategy]
-                position = group_indices[index] if strategy in ("compaction", "structural", "adaptive") else index
+                position = group_indices[index] if strategy in ("compaction", "structural", "adaptive", "r8") else index
                 if (position + repetition + seed) % 2:
                     arms = arms[::-1]
             else:
@@ -136,13 +152,14 @@ def schedule(cases, repetitions, strategy, seed):
 
 
 def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None, *, roots=None):
-    r7 = suite_name == "r7"
-    if r7 != (strategy == "r7") or (r7 and not roots):
-        raise ValueError("R7 requires the three-arm strategy and pinned sources")
-    suite = validation.SUITE if r7 else SUITES[suite_name]
+    multi = suite_name in ("r7", "r8")
+    r8 = suite_name == "r8"
+    if (multi and (strategy != suite_name or not roots)) or (not multi and strategy in ("r7", "r8")):
+        raise ValueError("Cross-repository runs require matching strategy and pinned sources")
+    suite = validation.SUITE if multi else SUITES[suite_name]
     live = client is not None
     three_way = strategy in TRIPLETS
-    batch = REPLAY_BATCH if three_way and not r7 else 1
+    batch = REPLAY_BATCH if three_way and not multi else 1
     pair = PAIRS.get(strategy)
     width = 3 if three_way else 2 if pair else 1
     structural = strategy in ("structural", "adaptive", "r7", *STRUCTURAL)
@@ -158,13 +175,16 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
                   stop_after_attempt_usd=STOP_USD if guarded else None,
                   pricing_usd_per_million=pricing if live else None)
     if matches_protocol(suite_name, strategy, repeats, seed):
-        config["protocol"] = "phase_a_r7" if r7 else "phase_a_v4"
+        config["protocol"] = f"phase_a_{suite_name}" if multi else "phase_a_v4"
     if structural:
         config["read_threshold"] = THRESHOLD
         config["selector"] = "explicit-or-prompt-or-two-queries"
     if strategy in ("adaptive", "r7", *ADAPTIVE):
         config["selector"] = "r6-v2-field-aware-first-read"
-    if r7:
+    if r8:
+        config.update(selector="r6b-then-outline-v1", min_bytes=MIN_BYTES,
+                      max_outline_bytes=MAX_OUTLINE_BYTES)
+    if multi:
         config.update(repositories=validation.REVISIONS, packages=validation.PACKAGES,
                       offline_search_memoized=not live)
     results = []
@@ -173,10 +193,12 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
     config["order"] = [(rep, case.name, arm) for rep, case, arm in plan]
     report_path = directory / "report.json"
     for index, (rep, case, arm) in enumerate(plan):
-        driver = client if live else Replay(case, batch, search_first=search_first)
-        if r7 and not live:
+        driver = client
+        if not live:
+            driver = OutlineReplay(case, rep) if r8 else Replay(case, batch, search_first=search_first)
+        if multi and not live:
             driver.search = validation.probe_word(case.question)
-        with validation.scope(roots, case) if r7 else nullcontext():
+        with validation.scope(roots, case) if multi else nullcontext():
             result = run_task(conn, driver, case.prompt, strategy=arm, model=model,
                               max_turns=MAX_TURNS, max_tool_calls=MAX_CALLS,
                               grader=case.grade if live else None)
@@ -184,13 +206,22 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
         row.update(case=case.name, group=case.group, repetition=rep, error_type=result.error)
         if arm in STRUCTURAL:
             row["selections"] = result.selections
-        if r7:
+        if multi:
             row["repository"] = case.name.split("/")[0]
             row["recovery_reads"] = validation.recoveries(conn, row)
             row["uncached_cost"] = None
             if row["input_tokens"] is not None and row["output_tokens"] is not None:
                 row["uncached_cost"] = (row["input_tokens"] * pricing["ordinary input"]
                                         + row["output_tokens"] * pricing["output"]) / 1_000_000
+        if r8:
+            reasons = Counter(s["reason"] for s in row["selections"])
+            row.update(outlines=reasons["outline"], sections=reasons["section"],
+                       outline_full_reads=reasons["outline-full"], invalid_sections=reasons["invalid-section"])
+            if not live:
+                row["scenario"] = "full-recovery" if rep == 2 else "anchor-section"
+                if (driver.expansions != row["outlines"] or row["invalid_sections"]
+                        or row["sections"] + row["outline_full_reads"] != driver.expansions):
+                    raise RuntimeError(f"Incomplete expansion for {case.name}")
         row["position"] = index % width + 1
         row["hidden_on_arrival"] = result.hidden_on_arrival
         row["first_presentations"] = sum(c["turn_number"] < row["turns"] and c["status"] != "requested"
@@ -200,12 +231,12 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
             row["served_model"] = getattr(result.response, "model", None)
             if result.status in ("api_error", "timeout"):
                 row["total_cost"] = None
-                if r7:
+                if multi:
                     row["uncached_cost"] = None
             detail = f"{result.status} score={result.success} USD={row['total_cost']}"
         else:
             if (result.status != "completed" or row["calls_executed"] != len(case.reads) + int(search_first)
-                    or (r7 and row["calls_error"])):
+                    + (driver.expansions if r8 else 0) or (multi and row["calls_error"])):
                 raise RuntimeError(f"Replay failed for {case.name}")
             row["request_bytes"] = sum(driver.sizes)
             row["bytes_by_turn"] = driver.sizes
@@ -225,6 +256,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
             }
         if pair:
             report["comparison"] = compare(results, *pair)
+        if pair and not r8:
             report["by_group"] = {
                 group: compare([r for r in results if r["group"] == group], *pair)
                 for group in sorted({r["group"] for r in results})
@@ -241,16 +273,35 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
             report["stop_reason"] = "Unknown cost"
         elif guarded and sum(r["total_cost"] for r in results) >= STOP_USD and len(results) < len(plan):
             report["stop_reason"] = "Estimated spend threshold reached"
-        if r7 and ("stop_reason" in report or len(results) == len(plan)):
+        if r8 and ("stop_reason" in report or len(results) == len(plan)):
+            report["by_repository"] = validation.breakdown(results, "repository", pair)
+            report["by_group"] = validation.breakdown(results, "group", pair)
+            if not live:
+                report["by_scenario"] = validation.breakdown(results, "scenario", pair)
+        if suite_name == "r7" and ("stop_reason" in report or len(results) == len(plan)):
             report["by_repository"] = validation.breakdown(results, "repository")
             report["by_group"] = validation.breakdown(results, "group")
         pending = report_path.with_suffix(".tmp")
         pending.write_text(json.dumps(report, indent=2), encoding="utf-8")
-        pending.replace(report_path)
+        # On Windows a concurrent reader can briefly prevent atomic replacement.
+        # Retry the file operation only, never the task or any paid request.
+        for delay in (.05, .1, .25, .5, 1, 2, None):
+            try:
+                pending.replace(report_path)
+                break
+            except PermissionError:
+                if delay is None:
+                    raise
+                time.sleep(delay)
         if "stop_reason" in report:
             print(f"Stopped: {report['stop_reason']}. Partial results only.")
             break
     if not live and pair and "stop_reason" not in report:
+        if r8:
+            for key, data in report["by_scenario"].items():
+                delta = data["comparisons"]["r8_vs_r6b"]["request_bytes"]["reduction_fraction"]
+                print(f"{key}: {delta:+.2%} scripted request byte savings")
+            return report
         full = totals[pair[0]]["request_bytes"]
         candidate = totals[pair[1]]["request_bytes"]
         print(f"Scripted request size: {full:,} vs {candidate:,} bytes ({1 - candidate/full:.1%} reduction).")
@@ -259,9 +310,9 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=(*SUITES, "r7"), default="agent")
-    parser.add_argument("--fastapi", type=Path, help="R7 FastAPI package directory")
-    parser.add_argument("--pandas", type=Path, help="R7 pandas package directory")
+    parser.add_argument("--suite", choices=(*SUITES, "r7", "r8"), default="agent")
+    parser.add_argument("--fastapi", type=Path, help="R7/R8 FastAPI package directory")
+    parser.add_argument("--pandas", type=Path, help="R7/R8 pandas package directory")
     parser.add_argument("--repo", type=Path, help="Local Git checkout containing the pinned revision")
     parser.add_argument("--live", action="store_true", help="Use the paid API instead of replay")
     parser.add_argument("--frozen", action="store_true", help="Require the pinned Phase A settings and code")
@@ -269,31 +320,32 @@ def main():
     parser.add_argument("--repeats", type=int)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
-    r7 = args.suite == "r7"
+    multi = args.suite in ("r7", "r8")
     if args.repeats is None:
-        args.repeats = 2 if r7 else 1
-    if r7:
-        args.strategy = args.strategy or "r7"
+        args.repeats = 2 if multi else 1
+    if multi:
+        args.strategy = args.strategy or args.suite
         args.repo = args.repo or Path.home() / "lerobot"
         cached = EXPERIMENTS / "r7-sources" / "fastapi"
         if not args.fastapi and cached.exists():
             args.fastapi = cached
-        if args.strategy != "r7" or args.repeats != 2 or args.seed != 42:
-            parser.error("R7 requires strategy r7, two repetitions and seed 42")
-    elif args.strategy == "r7" or args.fastapi or args.pandas:
-        parser.error("These options require --suite r7")
+        if args.strategy != args.suite or args.repeats != 2 or args.seed != 42:
+            parser.error("R7/R8 require matching strategy, two repetitions and seed 42")
+    elif args.strategy in ("r7", "r8") or args.fastapi or args.pandas:
+        parser.error("These options require --suite r7 or r8")
     if args.repeats < 1:
         parser.error("--repeats must be positive")
     if args.suite != "agent" and not args.repo:
         parser.error("Specify --repo for this suite")
     strategy = args.strategy or ("baseline" if args.live else "paired")
-    if (args.frozen or (r7 and args.live)) and not matches_protocol(args.suite, strategy, args.repeats, args.seed):
-        parser.error(f"Settings, source files or SDK differ from {PROTOCOL_R7 if r7 else PROTOCOL_V4}")
+    if (args.frozen or (multi and args.live)) and not matches_protocol(args.suite, strategy, args.repeats, args.seed):
+        lock = {"r7": PROTOCOL_R7, "r8": PROTOCOL_R8}.get(args.suite, PROTOCOL_V4)
+        parser.error(f"Settings, source files or SDK differ from {lock}")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     mode = "live" if args.live else "offline"
     directory = EXPERIMENTS / f"{mode}-{args.suite}-{stamp}"
-    source = (validation.sources(args.repo, args.fastapi, args.pandas, not args.live)
-              if r7 else snapshot(args.repo or ROOT, SUITES[args.suite]))
+    source = (validation.sources(args.repo, args.fastapi, args.pandas, not args.live, index_probes=args.suite == "r8")
+              if multi else snapshot(args.repo or ROOT, SUITES[args.suite]))
     with source as roots:
         if args.live:
             load_dotenv(ROOT / ".env")
@@ -302,7 +354,7 @@ def main():
         print(f"{mode.upper()} | {directory}")
         with session as client, closing(initialize_database(directory / "runs.db")) as conn:
             report = run_suite(conn, directory, args.suite, strategy, args.repeats, args.seed, client,
-                               roots=roots if r7 else None)
+                               roots=roots if multi else None)
         if "stop_reason" in report:
             raise SystemExit(1)
     if args.live and report["config"]["protocol"] == "phase_a_v4":

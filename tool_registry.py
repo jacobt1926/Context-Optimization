@@ -77,6 +77,13 @@ _read["parameters"]["properties"]["symbol"] = {
 }
 
 
+outline_schemas = deepcopy(structural_schemas)
+_outline = next(tool for tool in outline_schemas if tool["name"] == "read_file")
+_outline["parameters"]["properties"]["symbol"]["description"] = (
+    'Python name. Omit for auto, "" for full file. After an outline, use a listed name or "start-end" lines.'
+)
+
+
 def execute_tool(name, arguments, *, structural=False):
     if not isinstance(name, str) or name not in tool_registry:
         return {"error": "Unknown tool."}

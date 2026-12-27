@@ -109,6 +109,9 @@ def aggregate(rows):
         out["early_reads"] = sum(s["reason"] == "selected" and s["origin"] == "early"
                                  for s in selections)
         out["recovery_reads"] = sum(r["recovery_reads"] for r in rows)
+        if "outlines" in rows[0]:
+            for key in ("outlines", "sections", "outline_full_reads", "invalid_sections"):
+                out[key] = sum(row[key] for row in rows)
         out["selection_reasons"] = dict(Counter(s["reason"] for s in selections))
     return out
 

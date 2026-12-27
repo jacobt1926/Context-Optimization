@@ -101,7 +101,7 @@ def copy_package(name, source, root):
 
 
 @contextmanager
-def sources(lerobot, fastapi, pandas, offline):
+def sources(lerobot, fastapi, pandas, offline, *, index_probes=False):
     """Prepare every source before the first call, then scope tools per task."""
     with ExitStack() as stack:
         lr = Suite(LEROBOT_REV, ("src/lerobot", "tests"), 922, cases_for("lerobot"))
@@ -114,9 +114,31 @@ def sources(lerobot, fastapi, pandas, offline):
             # Same immutable probe repeated six times. Never cache live searches.
             original = tool_registry["search_files"]
             memo = {}
+            indexed = set()
 
             def probe(query, path="."):
-                key = (validate_path(path), query)
+                root = validate_path(path)
+                key = root, query
+                if index_probes and root in roots.values() and root not in indexed:
+                    repo = next(name for name, base in roots.items() if base == root)
+                    queries = {probe_word(c.question) for c in cases_for(repo)}
+                    for word in queries:
+                        memo[root, word] = {}
+                    # Immutable, validated Python snapshots only. Walk once per
+                    # repository in search_files' depth-first component order.
+                    for file in sorted(root.rglob("*.py"), key=lambda f: f.parts):
+                        rel = file.relative_to(root).as_posix()
+                        text = file.read_text(encoding="utf-8")
+                        hits = [word for word in queries if word in text]
+                        if not hits:
+                            continue
+                        lines = text.splitlines()
+                        for word in hits:
+                            matches = [{"line": i, "match": line} for i, line in enumerate(lines, 1)
+                                       if word in line]
+                            if matches:
+                                memo[root, word][rel] = matches
+                    indexed.add(root)
                 if key not in memo:
                     memo[key] = original(query, path)
                 return memo[key]
@@ -149,16 +171,16 @@ def recoveries(conn, row):
     return count
 
 
-def breakdown(rows, field):
+def breakdown(rows, field, arms=ARMS):
     result = {}
     for label in sorted({r[field] for r in rows}):
         subset = [r for r in rows if r[field] == label]
         result[label] = {
             "totals": {arm: aggregate([r for r in subset if r["strategy"] == arm])
-                       for arm in ARMS if any(r["strategy"] == arm for r in subset)},
+                       for arm in arms if any(r["strategy"] == arm for r in subset)},
             "comparisons": {
                 f"{b}_vs_{a}": compare([r for r in subset if r["strategy"] in (a, b)], a, b)
-                for a, b in combinations(ARMS, 2)
+                for a, b in combinations(arms, 2)
             },
         }
     return result

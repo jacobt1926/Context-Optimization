@@ -58,7 +58,7 @@ class ReadPolicy:
 
 
 ADAPTIVE = ("r6a", "r6b")
-STRUCTURAL = ("structural-read", *ADAPTIVE)
+STRUCTURAL = ("structural-read", *ADAPTIVE, "r8")
 _DEFINITION = re.compile(r"(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)\s*[:(]?")
 _BROAD = re.compile(r"\b(trace|follow|across|inherited|overrides?|callers?|dependencies)\b", re.I)
 

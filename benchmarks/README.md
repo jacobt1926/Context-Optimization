@@ -1,6 +1,33 @@
 # Does changing tool output save money without losing correct answers?
 
+## R8 large Python file outlines
+
+R8 pairs R6b with the same policy plus an outline fallback on the 60 R7
+questions. See [experiment 8](../analysis/experiment_08.md) for the decision
+rules and replay assumptions. Use the same three source locations as R7.
+
+```powershell
+python -B -m unittest discover -s tests
+python -B -m benchmarks --suite r8 --frozen
+python -B -m analysis.experiment_08 $runDirectory
+```
+
+For the audit, set `$runDirectory` to the directory printed by the runner.
+The default replay compares two separate scenarios. Read `by_scenario` for
+scripted request sizes. Neither scenario predicts accuracy or dollar savings.
+
+Only the explicit command `python -B -m benchmarks --suite r8 --frozen --live`
+starts a paid R8 comparison. It runs 240 attempts, sends prompts and selected
+public source to the provider, and checks a $0.75 estimated threshold after
+each attempt. The final attempt can take the total over that amount. Restarting
+the command creates another study. Preserve any partial result before deciding
+how to proceed. Audit completed live runs with the same audit command above.
+
 ## R7 cross-repository validation
+
+The R8 runner has a new fingerprint. For a fresh frozen R7 replay use the
+original R7 revision `c0ec8ec` in the saved R7 bundle. The existing R7 results
+can still be audited from the R8 checkout.
 
 Run the complete offline check from the project root with Python, Git,
 python-dotenv and openai 3.74.1. The local workspace already has the three
