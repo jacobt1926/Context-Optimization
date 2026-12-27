@@ -1,0 +1,281 @@
+[
+  {
+    "name": "handle_defaults",
+    "group": "lookup",
+    "question": "In IOArgs give the default should_close boolean, initial count of close_handles, and name of the field typed CompressionDict.",
+    "expected": {
+      "close": false,
+      "count": 0,
+      "field": "compression"
+    },
+    "evidence": {
+      "io/common.py": "should_close: bool = False"
+    }
+  },
+  {
+    "name": "base_indexer",
+    "group": "lookup",
+    "question": "In BaseIndexer give the default integer window_size, whether index_array defaults to None, and exception class raised by its unimplemented get_window_bounds.",
+    "expected": {
+      "window": 0,
+      "unset": true,
+      "error": "NotImplementedError"
+    },
+    "evidence": {
+      "core/indexers/objects.py": "self.window_size = window_size"
+    }
+  },
+  {
+    "name": "display_options",
+    "group": "lookup",
+    "question": "Give the registered integer defaults for display.precision, display.width and display.max_seq_items.",
+    "expected": {
+      "precision": 6,
+      "width": 80,
+      "items": 100
+    },
+    "evidence": {
+      "core/config_init.py": "register_option(\"precision\", 6"
+    }
+  },
+  {
+    "name": "forward_invalid",
+    "group": "lookup",
+    "question": "In FixedForwardWindowIndexer.get_window_bounds give the exception class and exact message when center=True, plus the exception class for closed='left' with center=False.",
+    "expected": {
+      "error": "ValueError",
+      "message": "Forward-looking windows can't have center=True",
+      "closed": "ValueError"
+    },
+    "evidence": {
+      "core/indexers/objects.py": "Forward-looking windows can't have center=True"
+    }
+  },
+  {
+    "name": "writer_defaults",
+    "group": "lookup",
+    "question": "In get_default_engine give the writer names for xlsx, xlsm and ods assuming xlsxwriter is installed.",
+    "expected": {
+      "xlsx": "xlsxwriter",
+      "xlsm": "openpyxl",
+      "ods": "odf"
+    },
+    "evidence": {
+      "io/excel/_util.py": "_default_writers[\"xlsx\"] = \"xlsxwriter\""
+    }
+  },
+  {
+    "name": "skip_bad",
+    "group": "cross_file",
+    "question": "Follow on_bad_lines='skip' through CSV reader option normalization. Give the enum class name without its parent, member name, and integer value.",
+    "expected": {
+      "enum": "BadLineHandleMethod",
+      "member": "BLHM_SKIP",
+      "value": 2
+    },
+    "evidence": {
+      "io/parsers/readers.py": "ParserBase.BadLineHandleMethod.BLHM_SKIP",
+      "io/parsers/base_parser.py": "BLHM_SKIP = 2"
+    }
+  },
+  {
+    "name": "xlsx_fallback",
+    "group": "cross_file",
+    "question": "Trace ExcelFile auto-selection for an xlsb file with no pyxlsb but calamine available and default options. Give the engine selection helper name, engine string and reader class.",
+    "expected": {
+      "helper": "get_default_engine",
+      "engine": "calamine",
+      "reader": "CalamineReader"
+    },
+    "evidence": {
+      "io/excel/_base.py": "\"calamine\": CalamineReader",
+      "io/excel/_util.py": "_default_readers[\"xlsb\"] = \"calamine\""
+    }
+  },
+  {
+    "name": "csv_cells",
+    "group": "cross_file",
+    "question": "Follow the public DataFrame to_csv implementation for 40 data columns and no explicit chunksize. Give the renderer class, CSV formatter class, default cell budget and resulting integer rows per chunk.",
+    "expected": {
+      "renderer": "DataFrameRenderer",
+      "formatter": "CSVFormatter",
+      "cells": 100000,
+      "rows": 2500
+    },
+    "evidence": {
+      "core/generic.py": "return DataFrameRenderer(formatter).to_csv(",
+      "io/formats/format.py": "csv_formatter = CSVFormatter(",
+      "io/formats/csvs.py": "_DEFAULT_CHUNKSIZE_CELLS = 100_000"
+    }
+  },
+  {
+    "name": "rolling_path",
+    "group": "cross_file",
+    "question": "Trace Series.rolling with integer window 3, no win_type, center=False, five observations, step 1 and default closed. Give the rolling class, indexer class and integer start and exclusive end of the last window.",
+    "expected": {
+      "rolling": "Rolling",
+      "indexer": "FixedWindowIndexer",
+      "start": 2,
+      "end": 5
+    },
+    "evidence": {
+      "core/generic.py": "return Rolling(",
+      "core/window/rolling.py": "return FixedWindowIndexer(window_size=self.window)",
+      "core/indexers/objects.py": "start = end - self.window_size"
+    }
+  },
+  {
+    "name": "display_truncation",
+    "group": "cross_file",
+    "question": "Follow default DataFrame repr settings into vertical truncation for 101 rows. Give registered max_rows and min_rows, the formatter method adjusting the maximum using min_rows and the resulting fitted row count.",
+    "expected": {
+      "max": 60,
+      "min": 10,
+      "method": "_adjust_max_rows",
+      "fitted": 10
+    },
+    "evidence": {
+      "core/config_init.py": "register_option(\"max_rows\", 60",
+      "io/formats/format.py": "max_rows = min(self.min_rows, max_rows)"
+    }
+  },
+  {
+    "name": "ewm_mass",
+    "group": "behavior",
+    "question": "For get_center_of_mass with other arguments None, give the integer part of the result for span=9 and separately alpha=0.25, plus the exception class for specifying both.",
+    "expected": {
+      "span": 4,
+      "alpha": 3,
+      "error": "ValueError"
+    },
+    "evidence": {
+      "core/window/ewm.py": "comass = (1 - alpha) / alpha"
+    }
+  },
+  {
+    "name": "compression_ext",
+    "group": "behavior",
+    "question": "With compression='infer', give the inferred strings for data.TAR.GZ, data.gz and data.zst, plus whether data.dat gives None.",
+    "expected": {
+      "archive": "tar",
+      "single": "gzip",
+      "zst": "zstd",
+      "unknown": true
+    },
+    "evidence": {
+      "io/common.py": "filepath_or_buffer.lower().endswith(extension)"
+    }
+  },
+  {
+    "name": "index_bounds",
+    "group": "behavior",
+    "question": "For validate_indices with n=4, give whether integer array [-1,3] passes, then the exception classes for arrays [-2,0] and [0,4] respectively.",
+    "expected": {
+      "valid": true,
+      "negative": "ValueError",
+      "large": "IndexError"
+    },
+    "evidence": {
+      "core/indexers/utils.py": "if min_idx < -1:"
+    }
+  },
+  {
+    "name": "forward_step",
+    "group": "behavior",
+    "question": "FixedForwardWindowIndexer with window_size=4 processes 7 values at step=3, center=False and closed=None. Give the number of windows and the start and exclusive end of the last window.",
+    "expected": {
+      "count": 3,
+      "start": 6,
+      "end": 7
+    },
+    "evidence": {
+      "core/indexers/objects.py": "end = start + self.window_size"
+    }
+  },
+  {
+    "name": "sheet_columns",
+    "group": "behavior",
+    "question": "Using _excel2num, give zero-based integer column indices for Z, AA and AZ.",
+    "expected": {
+      "z": 25,
+      "aa": 26,
+      "az": 51
+    },
+    "evidence": {
+      "io/excel/_util.py": "def _excel2num("
+    }
+  },
+  {
+    "name": "header_boolean",
+    "group": "investigation",
+    "question": "A CSV read using the C engine fails on header=True. Identify the reader class that calls the header validator, validator function name, exception class and whether header=None is accepted by that validator.",
+    "expected": {
+      "reader": "TextFileReader",
+      "validator": "validate_header_arg",
+      "error": "TypeError",
+      "accepted": true
+    },
+    "evidence": {
+      "io/parsers/readers.py": "validate_header_arg(options[\"header\"])",
+      "io/common.py": "Passing a bool to header is invalid"
+    }
+  },
+  {
+    "name": "aliases_short",
+    "group": "investigation",
+    "question": "A DataFrame with five columns cannot be exported to CSV with only three header aliases. Identify the formatter class checking the mismatch, property that raises, exception class and exact message.",
+    "expected": {
+      "formatter": "CSVFormatter",
+      "property": "write_cols",
+      "error": "ValueError",
+      "message": "Writing 5 cols but got 3 aliases"
+    },
+    "evidence": {
+      "io/formats/format.py": "csv_formatter = CSVFormatter(",
+      "io/formats/csvs.py": "Writing {len(self.cols)} cols but got {len(self.header)} aliases"
+    }
+  },
+  {
+    "name": "unicode_columns",
+    "group": "investigation",
+    "question": "A console table has misaligned wide characters. Identify the full dotted option switching to East Asian width handling, class returned when enabled and width assigned to ambiguous characters with the other Unicode option left at its default.",
+    "expected": {
+      "option": "display.unicode.east_asian_width",
+      "adjustment": "_EastAsianTextAdjustment",
+      "width": 1
+    },
+    "evidence": {
+      "core/config_init.py": "\"unicode.ambiguous_as_wide\", False",
+      "io/formats/printing.py": "return _EastAsianTextAdjustment()"
+    }
+  },
+  {
+    "name": "missing_directory",
+    "group": "investigation",
+    "question": "A local CSV export by path fails because the destination parent does not exist. Identify the handle-opening function, the specific directory-checking helper it calls and exception class raised there.",
+    "expected": {
+      "opener": "get_handle",
+      "helper": "check_parent_directory",
+      "error": "OSError"
+    },
+    "evidence": {
+      "io/formats/csvs.py": "with get_handle(",
+      "io/common.py": "check_parent_directory(str(handle))"
+    }
+  },
+  {
+    "name": "multiple_zip",
+    "group": "investigation",
+    "question": "An ordinary C-engine CSV read by local path encounters a ZIP with two regular files and no directories. Identify the reader class opening the handle, common I/O function rejecting the archive, exception class and number of entries required for automatic selection.",
+    "expected": {
+      "reader": "TextFileReader",
+      "function": "get_handle",
+      "error": "ValueError",
+      "count": 1
+    },
+    "evidence": {
+      "io/parsers/readers.py": "self.handles = get_handle(",
+      "io/common.py": "Multiple files found in ZIP file."
+    }
+  }
+]

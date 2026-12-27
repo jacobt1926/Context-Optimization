@@ -1,5 +1,64 @@
 # Does changing tool output save money without losing correct answers?
 
+## R7 cross-repository validation
+
+Run the complete offline check from the project root with Python, Git,
+python-dotenv and openai 3.74.1. The local workspace already has the three
+source snapshots available.
+
+```powershell
+python -B -m unittest discover -s tests
+python -B -m benchmarks --suite r7 --frozen
+```
+
+For a fresh checkout, supply the following inputs. Paths for FastAPI and
+pandas point at the package directory containing `__init__.py`. The runner
+copies only Python files, checks counts and content digests, and checks all
+evidence anchors before creating an API client.
+
+| Input | Source | Python files | Default location |
+|---|---|---:|---|
+| `--repo` | LeRobot Git checkout containing 53feaef37b67e8f4c23b6953e880ff535e39d6fe | 922 | `$HOME/lerobot` |
+| `--fastapi` | fastapi/ from fastapi/fastapi 0.115.12 at 628c34e0cae200564d191c95d7edea78c88c4b5e | 44 | `experiments/r7-sources/fastapi`, then installed package |
+| `--pandas` | pandas 3.1.1 installed package at 3dcc6fbbbebc5e85dd3e83fe49b382ca7735cae1 | 1,440 | Current Python environment |
+
+If a digest differs, check the release, file list and generated Python version
+module. The pandas snapshot includes its packaged tests. FastAPI excludes the
+external tests and docs. LeRobot uses src/lerobot and tests. Compare strategies
+within the same snapshot. Raw file counts across packages are poor proxies for
+difficulty.
+
+The paid command is `python -B -m benchmarks --suite r7 --frozen --live`.
+It sends selected public source and prompts to the provider. The runner
+checks the frozen settings automatically for live R7 and uses the existing
+0.75 USD estimate as a single stop threshold across all repositories. It checks
+after each attempt, so the last attempt can take the total above that amount.
+Stopping early produces a partial report. Starting a new command schedules
+all attempts again. Do not run it to continue the December 26 checkpoint.
+
+### Finish the December 26 checkpoint
+
+From the repository root, run `python -B -m analysis.resume_r7` to verify the
+332 saved attempts and replay entries 333–360 in temporary storage. The
+script reads the original database in read-only mode. It expects the original
+local paths and checks the frozen fingerprint, SDK, schedule and source digests.
+
+Use `python -B -m analysis.resume_r7 --live` once for the paid continuation.
+It copies the checkpoint into a sibling directory ending in `-continued`,
+refuses to overwrite it, and checks an additional $0.15 threshold after each
+attempt. The last attempt can exceed the threshold. A failed request stops
+the run. Preserve any partial output for inspection before retrying.
+Successful completion produces the combined report, SQLite database and
+audited `analysis.json` with 120 pairs per comparison. The original budget
+and resumed budget are recorded separately. Provider cache state may have
+changed during the pause.
+
+See [the R7 design](../analysis/experiment_07.md) for comparisons, interpretation
+and validation criteria. Raw data and copied package sources stay under the
+ignored experiments directory.
+
+## Earlier experiments
+
 [Experiment 5](../analysis/experiment_05.md) compares R4 with structural file reads. R5 saved 7.15% overall and solved 44/48 attempts against 46/48 for R4. The results vary by evidence group. This branch has a new runner fingerprint. Use commit 0aa24aa to reproduce the frozen R4 study below.
 
 [Experiment 4](../analysis/experiment_04.md) compares full history with a reversible search result format. Both strategies keep all history. 

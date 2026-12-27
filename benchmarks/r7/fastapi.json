@@ -1,0 +1,282 @@
+[
+  {
+    "name": "dep_defaults",
+    "group": "lookup",
+    "question": "In Dependant, give the use_cache default, whether path initially equals None, and the initial count of security requirements.",
+    "expected": {
+      "cache": true,
+      "unset": true,
+      "count": 0
+    },
+    "evidence": {
+      "dependencies/models.py": "use_cache: bool = True"
+    }
+  },
+  {
+    "name": "swagger_layout",
+    "group": "lookup",
+    "question": "Give the dom_id, layout, and deepLinking boolean from swagger_ui_default_parameters.",
+    "expected": {
+      "dom": "#swagger-ui",
+      "layout": "BaseLayout",
+      "deep": true
+    },
+    "evidence": {
+      "openapi/docs.py": "\"dom_id\": \"#swagger-ui\""
+    }
+  },
+  {
+    "name": "orjson_flags",
+    "group": "lookup",
+    "question": "In ORJSONResponse.render give the two orjson option constant names in source order, without module prefixes.",
+    "expected": {
+      "first": "OPT_NON_STR_KEYS",
+      "second": "OPT_SERIALIZE_NUMPY"
+    },
+    "evidence": {
+      "responses.py": "orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY"
+    }
+  },
+  {
+    "name": "ref_paths",
+    "group": "lookup",
+    "question": "Give REF_PREFIX, REF_TEMPLATE and the number of methods in METHODS_WITH_BODY.",
+    "expected": {
+      "prefix": "#/components/schemas/",
+      "template": "#/components/schemas/{model}",
+      "count": 6
+    },
+    "evidence": {
+      "openapi/constants.py": "REF_TEMPLATE = \"#/components/schemas/{model}\""
+    }
+  },
+  {
+    "name": "api_key_empty",
+    "group": "lookup",
+    "question": "For APIKeyBase.check_api_key with an empty string, give the exception class, status integer and detail text when auto_error is true, and whether it returns None when false.",
+    "expected": {
+      "error": "HTTPException",
+      "status": 403,
+      "detail": "Not authenticated",
+      "optional": true
+    },
+    "evidence": {
+      "security/api_key.py": "if not api_key:"
+    }
+  },
+  {
+    "name": "header_alias",
+    "group": "cross_file",
+    "question": "Follow the Header parameter class through dependency analysis. Give the default convert_underscores boolean and generated alias for x_client_id with no explicit alias. Give the alias when conversion is disabled.",
+    "expected": {
+      "convert": true,
+      "alias": "x-client-id",
+      "disabled": "x_client_id"
+    },
+    "evidence": {
+      "params.py": "convert_underscores: bool = True",
+      "dependencies/utils.py": "alias = param_name.replace(\"_\", \"-\")"
+    }
+  },
+  {
+    "name": "websocket_invalid",
+    "group": "cross_file",
+    "question": "Trace an invalid WebSocket dependency through default exception registration. Give the validation exception class, handler function name, integer close code and helper that encodes the reason.",
+    "expected": {
+      "error": "WebSocketRequestValidationError",
+      "handler": "websocket_request_validation_exception_handler",
+      "code": 1008,
+      "encoder": "jsonable_encoder"
+    },
+    "evidence": {
+      "routing.py": "raise WebSocketRequestValidationError(",
+      "applications.py": "websocket_request_validation_exception_handler,",
+      "exception_handlers.py": "code=WS_1008_POLICY_VIOLATION"
+    }
+  },
+  {
+    "name": "generated_operation",
+    "group": "cross_file",
+    "question": "Trace the default operation ID for a single GET route named get_pet with path_format /pets/{pet_id}. Give the generator function name, route attribute holding the generated value, and exact OpenAPI operationId.",
+    "expected": {
+      "generator": "generate_unique_id",
+      "attribute": "unique_id",
+      "value": "get_pet_pets__pet_id__get"
+    },
+    "evidence": {
+      "routing.py": "self.unique_id = self.operation_id or",
+      "utils.py": "route.name}{route.path_format",
+      "openapi/utils.py": "operation_id = route.operation_id or route.unique_id"
+    }
+  },
+  {
+    "name": "bearer_parts",
+    "group": "cross_file",
+    "question": "Follow HTTPBearer for the literal Authorization header 'bEaReR abc def'. Give the parsing helper name, returned credentials class, scheme and credentials strings.",
+    "expected": {
+      "helper": "get_authorization_scheme_param",
+      "model": "HTTPAuthorizationCredentials",
+      "scheme": "bEaReR",
+      "credentials": "abc def"
+    },
+    "evidence": {
+      "security/http.py": "if scheme.lower() != \"bearer\"",
+      "security/utils.py": "partition(\" \")"
+    }
+  },
+  {
+    "name": "validation_schema",
+    "group": "cross_file",
+    "question": "Trace an ordinary GET operation with a required query parameter and no custom error responses into the generated schema. Give the automatic validation response code as an integer, its full JSON schema $ref string and the inner detail item $ref.",
+    "expected": {
+      "code": 422,
+      "response": "#/components/schemas/HTTPValidationError",
+      "item": "#/components/schemas/ValidationError"
+    },
+    "evidence": {
+      "openapi/utils.py": "REF_PREFIX + \"HTTPValidationError\"",
+      "openapi/constants.py": "REF_PREFIX = \"#/components/schemas/\""
+    }
+  },
+  {
+    "name": "dep_scopes",
+    "group": "behavior",
+    "question": "Two Dependant instances share a callable. One has scopes ['write','read','write'] and the other ['read','write'] in security_scopes. Are their cache keys equal? Give the first scope in the normalized tuple and tuple length.",
+    "expected": {
+      "same": true,
+      "first": "read",
+      "count": 2
+    },
+    "evidence": {
+      "dependencies/models.py": "tuple(sorted(set(self.security_scopes or [])))"
+    }
+  },
+  {
+    "name": "decimal_type",
+    "group": "behavior",
+    "question": "For decimal_encoder give the Python return type names for Decimal('12'), Decimal('12.0') and Decimal('1E+2') respectively.",
+    "expected": {
+      "whole": "int",
+      "fraction": "float",
+      "positive": "int"
+    },
+    "evidence": {
+      "encoders.py": "dec_value.as_tuple().exponent >= 0"
+    }
+  },
+  {
+    "name": "deep_merge",
+    "group": "behavior",
+    "question": "Run deep_dict_update mentally on {'x':{'a':[1,2],'b':4}} with {'x':{'a':[2,3],'b':9}}. Give the resulting length of a, sum of a and value of b.",
+    "expected": {
+      "length": 4,
+      "sum": 8,
+      "b": 9
+    },
+    "evidence": {
+      "utils.py": "main_dict[key] = main_dict[key] + update_dict[key]"
+    }
+  },
+  {
+    "name": "body_status",
+    "group": "behavior",
+    "question": "For is_body_allowed_for_status_code give the boolean results for 199, 205, 304 and the literal string '1XX'.",
+    "expected": {
+      "early": false,
+      "reset": false,
+      "cached": false,
+      "wildcard": true
+    },
+    "evidence": {
+      "utils.py": "current_status_code in {204, 205, 304}"
+    }
+  },
+  {
+    "name": "reuse_disabled",
+    "group": "behavior",
+    "question": "In solve_dependencies a dependency has use_cache=False and a value already cached for its key. Does it reuse that value or replace the existing entry? Does it insert a result when the key is absent? Give three booleans.",
+    "expected": {
+      "reuse": false,
+      "replace": false,
+      "insert": true
+    },
+    "evidence": {
+      "dependencies/utils.py": "if sub_dependant.cache_key not in dependency_cache:"
+    }
+  },
+  {
+    "name": "malformed_json",
+    "group": "investigation",
+    "question": "A request with a JSON body field and application/json sends malformed JSON causing JSONDecodeError. Identify the validation exception class, first error type string, default HTTP handler name and returned status integer.",
+    "expected": {
+      "error": "RequestValidationError",
+      "type": "json_invalid",
+      "handler": "request_validation_exception_handler",
+      "status": 422
+    },
+    "evidence": {
+      "routing.py": "\"type\": \"json_invalid\"",
+      "applications.py": "RequestValidationError, request_validation_exception_handler",
+      "exception_handlers.py": "status_code=HTTP_422_UNPROCESSABLE_ENTITY"
+    }
+  },
+  {
+    "name": "no_content",
+    "group": "investigation",
+    "question": "Registering an HTTP route with status 204 and an explicit nonempty response model fails under normal Python assertions. Identify the route class, exception class and predicate function that rejects it. Which response class does the default HTTP exception handler use for that same status?",
+    "expected": {
+      "route": "APIRoute",
+      "error": "AssertionError",
+      "predicate": "is_body_allowed_for_status_code",
+      "response": "Response"
+    },
+    "evidence": {
+      "routing.py": "assert is_body_allowed_for_status_code(status_code)",
+      "utils.py": "current_status_code < 200",
+      "exception_handlers.py": "return Response(status_code=exc.status_code"
+    }
+  },
+  {
+    "name": "missing_keys",
+    "group": "investigation",
+    "question": "A plain dictionary containing _sa_state, _sample and user loses keys when converted by the default JSON-compatible encoder. Give the encoder function name, keyword to disable that filtering, and number of these keys retained by default.",
+    "expected": {
+      "function": "jsonable_encoder",
+      "keyword": "sqlalchemy_safe",
+      "count": 1
+    },
+    "evidence": {
+      "encoders.py": "not key.startswith(\"_sa\")"
+    }
+  },
+  {
+    "name": "auth_difference",
+    "group": "investigation",
+    "question": "Two endpoints use HTTPBearer and OAuth2PasswordBearer respectively with default error handling. Both receive 'Basic abc'. Give the integer status for each, the latter's WWW-Authenticate value and their shared authorization parsing helper.",
+    "expected": {
+      "http": 403,
+      "oauth": 401,
+      "challenge": "Bearer",
+      "helper": "get_authorization_scheme_param"
+    },
+    "evidence": {
+      "security/http.py": "if scheme.lower() != \"bearer\"",
+      "security/oauth2.py": "headers={\"WWW-Authenticate\": \"Bearer\"}",
+      "security/utils.py": "def get_authorization_scheme_param("
+    }
+  },
+  {
+    "name": "no_schema_body",
+    "group": "investigation",
+    "question": "A route with a JSON body appears in the generated API schema for GET but the request body disappears for OPTIONS. Identify the constant controlling method eligibility, the exact OpenAPI property name and whether HEAD is eligible.",
+    "expected": {
+      "constant": "METHODS_WITH_BODY",
+      "property": "requestBody",
+      "head": true
+    },
+    "evidence": {
+      "openapi/constants.py": "METHODS_WITH_BODY =",
+      "openapi/utils.py": "operation[\"requestBody\"] = request_body_oai"
+    }
+  }
+]
