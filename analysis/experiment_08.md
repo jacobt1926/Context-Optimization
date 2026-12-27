@@ -55,11 +55,22 @@ Both strategies solved 113 pairs and missed two. R8 alone solved one pair, and R
 
 The other shared miss was `fastapi/no_schema_body` on pass one. Both returned the string "yes" instead of the required boolean. No scores were changed.
 
-### Follow-up experiments
+### R9 plan · proposed, no paid run yet
 
-1. **Test direct line ranges separately.** R8 received 50 numeric range requests in the symbol field. Only 14 returned sections. Seven returned an outline and 29 returned the whole file because range selection was available only after an outline for that path. Nine other calls passed the literal placeholder `start-end`. Try an explicit, validated range argument with a concrete example, holding search formatting fixed. Measure extra turns and missed solves.
-2. **Test search limits independently.** Across repeated presentations, file-read bytes fell 56.50% while search bytes rose 49.71%. In pass two of `pandas/aliases_short`, a search for `columns` returned 754,134 formatted bytes. The attempt used 659,288 input tokens versus 5,223 for R6b. Compare paginated search with an explicit expansion option.
-3. **Confirm on fresh questions.** Include full history alongside frozen R6b and R8. Specify JSON field types and review cases near the turn limit. Keep this development run intact.
+Keep R8 frozen as the comparison for both experiments. Each candidate changes one tool so we can measure its effect separately. R4 compact search and R6b's confident excerpts stay in both.
+
+| Experiment | Change | What to check |
+|---|---|---|
+| R9a · Direct line ranges | Let the agent request an inclusive range on the first read, even for a small file. Leave search unchanged. | Correct lines, extra calls, full-file fallbacks and turns left to answer. |
+| R9b · Paginated search | Start again from R8. Return the first page of compact hits plus a way to fetch the rest. Leave file reads unchanged. | Hits recovered on later pages, repeated searches, missed evidence and total cost. |
+
+**Start with R9a.** In R8, 50 reads supplied a numeric range in the symbol field. Only 14 returned sections. Seven returned an outline and 29 returned the whole file. Nine other calls copied the literal placeholder `start-end`. Give the model separate integer arguments with a concrete example such as `start_line=120, end_line=165`. Test the first and last lines, incomplete or reversed ranges, conflicting arguments, and recovery to a full read. Replay the recorded requests offline before paying for a comparison.
+
+**Run R9b independently.** Across repeated presentations, file-read bytes fell 56.50% while search bytes rose 49.71%. On the second pass of `pandas/aliases_short`, a search for `columns` returned 754,134 formatted bytes. The attempt used 659,288 input tokens versus 5,223 for R6b. Verify that paging through the same snapshot recovers every original hit in order without gaps or duplicates.
+
+**How to decide.** Keep the 60 existing questions for development. Compare each candidate with R8 under matched limits, pricing and grading. Report cost per solve, total estimated cost, input tokens, latency, changed solves and paired uncertainty. Check how much the largest tasks affect the result. Only test the combination after measuring each change separately.
+
+Use fresh questions with explicit answer types and a matched full-history control before claiming the project target. Aim for at least 15% lower estimated cost and no more than five percentage points of solve-rate loss. If the interval still allows a larger quality loss, keep the result inconclusive.
 
 ### Audit record
 

@@ -4,7 +4,7 @@
 
 R8 pairs R6b with the same policy plus an outline fallback on the 60 R7
 questions. See [experiment 8](../analysis/experiment_08.md) for the decision
-rules, audited results and replay assumptions. Use the same three source locations as R7.
+rules, audited results, R9 plan and replay assumptions. Use the same three source locations as R7.
 
 The December 27 live study is complete. To audit it again locally without
 starting another paid run, use `python -B -m analysis.experiment_08 experiments/live-r8-20261227T214411721786Z`.
@@ -29,7 +29,7 @@ how to proceed. Audit completed live runs with the same audit command above.
 ## R7 cross-repository validation
 
 The R8 runner has a new fingerprint. For a fresh frozen R7 replay use the
-original R7 revision `c0ec8ec` in the saved R7 bundle. The existing R7 results
+original R7 revision `07a8b5e` on `experiment/r7-cross-repo`. The existing R7 results
 can still be audited from the R8 checkout.
 
 Run the complete offline check from the project root with Python, Git,
