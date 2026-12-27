@@ -4,7 +4,10 @@
 
 R8 pairs R6b with the same policy plus an outline fallback on the 60 R7
 questions. See [experiment 8](../analysis/experiment_08.md) for the decision
-rules and replay assumptions. Use the same three source locations as R7.
+rules, audited results and replay assumptions. Use the same three source locations as R7.
+
+The December 27 live study is complete. To audit it again locally without
+starting another paid run, use `python -B -m analysis.experiment_08 experiments/live-r8-20261227T214411721786Z`.
 
 ```powershell
 python -B -m unittest discover -s tests
