@@ -36,24 +36,23 @@ after each attempt, so the last attempt can take the total above that amount.
 Stopping early produces a partial report. Starting a new command schedules
 all attempts again. Do not run it to continue the December 26 checkpoint.
 
-### Finish the December 26 checkpoint
+### Verify the completed December 26 study
 
-From the repository root, run `python -B -m analysis.resume_r7` to verify the
-332 saved attempts and replay entries 333–360 in temporary storage. The
-script reads the original database in read-only mode. It expects the original
-local paths and checks the frozen fingerprint, SDK, schedule and source digests.
+All 360 attempts are complete. The following command audits the existing
+local results and regenerates `analysis.json` without any API calls.
 
-Use `python -B -m analysis.resume_r7 --live` once for the paid continuation.
-It copies the checkpoint into a sibling directory ending in `-continued`,
-refuses to overwrite it, and checks an additional $0.15 threshold after each
-attempt. The last attempt can exceed the threshold. A failed request stops
-the run. Preserve any partial output for inspection before retrying.
-Successful completion produces the combined report, SQLite database and
-audited `analysis.json` with 120 pairs per comparison. The original budget
-and resumed budget are recorded separately. Provider cache state may have
-changed during the pause.
+```powershell
+python -B -m analysis.experiment_07 experiments/live-r7-20261226T201505373578Z-continued
+```
 
-See [the R7 design](../analysis/experiment_07.md) for comparisons, interpretation
+The original 332 attempts remain in the sibling directory without the
+`-continued` suffix. The one-time continuation used `analysis.resume_r7`
+with a separate $0.15 stop threshold. It preserved the original order,
+checked the checkpoint and copied its database before running entries
+333–360. It refuses to overwrite the completed run. The audit reports
+sensitivity to the pause alongside the full results.
+
+See [the R7 results](../analysis/experiment_07.md) for comparisons, interpretation
 and validation criteria. Raw data and copied package sources stay under the
 ignored experiments directory.
 

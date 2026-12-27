@@ -1,11 +1,86 @@
 # R7 cross-repository validation
 
-The question is whether the R6b read policy adds value on top of R4 compact
-search. R6 compared two read policies on 12 LeRobot questions. Its largest
-cost differences came from a broad search and uneven prompt cache reuse.
-R7 retains R6b from e3604c7 and adds two controls.
+**Completed December 26, 2026. All 360 paid attempts passed the audit.**
 
-**Status · December 26, 2026.** The paid run stopped at its spending threshold with 28 attempts remaining. See the live results below before running another command.
+R6b reduced estimated cost by **12.78% against R4** at the same solve rate. Against full history it saved **3.49%** and solved two more attempts. That meets the quality criterion but misses the 15% savings target. The uncertainty interval includes both savings and a cost increase against full history.
+
+**Decision.** Keep R6b as the candidate for R8. Keep full history as the default and R4 as a control. R7 tested read-only questions, so these results do not establish performance during code edits or long sessions.
+
+## Live results
+
+Every strategy saw the same 60 questions twice. All 120 matched sets are included, including the tool-limit failure. Estimated costs use the frozen rates and recorded cache usage.
+
+| Strategy | Solved | Input tokens | Estimated cost | Cost per solve | Elapsed seconds |
+|---|---:|---:|---:|---:|---:|
+| Full history | 115/120 (95.8%) | 3,410,410 | $0.277487 | $0.002413 | 858.9 |
+| R4 compact search | 117/120 (97.5%) | 3,973,675 | $0.307041 | $0.002624 | 873.2 |
+| R6b adaptive reads | 117/120 (97.5%) | 3,282,350 | $0.267807 | $0.002289 | 870.6 |
+
+Positive savings mean lower total cost. Intervals are 95% paired bootstrap estimates from 10,000 draws. We resampled questions within each repository and task category, keeping both repetitions together. Solve-rate changes are in percentage points.
+
+| Comparison | Savings | Savings interval | Solve-rate change | Solve-rate interval |
+|---|---:|---:|---:|---:|
+| R6b vs R4 | 12.78% | 2.36% to 21.35% | 0.00 | 0.00 to 0.00 |
+| R6b vs full history | 3.49% | -19.72% to 20.50% | +1.67 | 0.00 to +4.17 |
+| R4 vs full history | -10.65% | -45.82% to 12.62% | +1.67 | 0.00 to +4.17 |
+
+R6b and R4 exchanged three wins each across six attempts. Each question had the same total solves over its two repetitions for both strategies, so every paired bootstrap sample gave a zero difference. This result does not guarantee equal accuracy on new questions.
+
+R6b used 17.40% fewer input tokens than R4 and 3.75% fewer than full history. Pricing all inputs at the ordinary rate with output charges unchanged gives savings of 16.73% and 3.57%, respectively. R6b reduced cost per solve by 5.14% against full history, while its total elapsed time increased by 11.7 seconds.
+
+### Where savings came from
+
+All percentages below are savings relative to full history. Negative numbers mean higher cost. The rows by repository and by question type summarize the same data in two ways.
+
+| Slice | Matched sets | R4 savings | R6b savings | Solves, full / R4 / R6b | R6b excerpts |
+|---|---:|---:|---:|---:|---:|
+| LeRobot | 40 | -9.93% | 18.78% | 39 / 40 / 40 | 6 |
+| FastAPI | 40 | 23.20% | 13.36% | 37 / 38 / 38 | 2 |
+| pandas | 40 | -30.38% | -9.76% | 39 / 39 / 39 | 5 |
+| Direct lookup | 30 | 2.53% | 26.36% | 30 / 30 / 30 | 12 |
+| Cross-file trace | 30 | -28.98% | -9.74% | 29 / 30 / 30 | 0 |
+| Behavior prediction | 30 | 23.93% | 26.99% | 29 / 29 / 29 | 1 |
+| Symptom investigation | 30 | 0.28% | 8.63% | 27 / 28 / 28 | 0 |
+
+R6b was cheaper than R4 on only 58 of 120 pairs. Its median paired cost was 0.41% higher. Against full history, R6b was cheaper on 74 pairs and the median paired saving was 5.15%.
+
+Two questions explain much of the aggregate improvement over R4. Excluding both repetitions of `pandas/display_truncation` and `lerobot/no_frames` reduces R6b savings over R4 from 12.78% to 5.18%. R6b returned no excerpts for either question. On the second pass of the pandas question, R6b carried a 725,069-byte file into later requests and used 583,974 input tokens, compared with 27,350 for full history. Dropping just that question raises R6b savings against full history to 12.44%, still below target. The main results retain every attempt.
+
+### Excerpts and missed solves
+
+R6b shortened 13 of 180 reads (7.2%). Nine followed definition searches and four used the early shortcut. These 13 attempts covered seven distinct questions. Every strategy solved all 13. R6b used 20,932 input tokens versus 75,281 for full history and cost 68.77% less on this subset. The agent's choices determined which attempts received excerpts, so these differences cannot isolate the effect of pruning. R6b never requested a full read after an excerpt. Its three rereads occurred elsewhere.
+
+All 28 resumed attempts succeeded. The 11 misses in the full run fall into four cases. We kept the frozen grading rules.
+
+| Question | Misses | What happened |
+|---|---:|---|
+| `fastapi/no_schema_body` | 3 | Returned the string `"yes"` instead of the boolean `true`. This was R6b's only loss on a pair that full history solved. |
+| `pandas/compression_ext` | 3 | Returned `null` for a field requiring `true`. |
+| `fastapi/missing_keys` | 4 | Counted two dictionary keys where one remained. |
+| `lerobot/text_limits` | 1 | Full history exhausted the tool budget. |
+
+No R6b miss involved an excerpt. Future prompts should specify the required JSON types.
+
+### What to test in R8
+
+Of 552 R6b tool outputs, just 22 reached 100,000 formatted bytes. Those 17 file reads and five searches accounted for **61.0% of all tool-output bytes shown across requests** (8,213,779 of 13,460,215). File reads alone contributed 70.5% of the 5,548,608 bytes repeated after the first presentation. These counts exclude prompts, schemas and serialization overhead. Bytes are a measure of payload size, not a direct estimate of billed tokens. The cutoff is exploratory.
+
+Test a large-file outline with on-demand sections and a full-read option first. Hold search behavior fixed. Measure total cost, cost per solve, recovery calls and solve rate, especially on cross-file traces. Evaluate search limits separately so the effect of each change is measurable.
+
+### Audit and interruption
+
+The original run stopped after attempt 332 at $0.750179 estimated spend. The continuation started at 333 with the baseline for `lerobot/transport_defaults` and added $0.102156 under a separate $0.15 threshold. Total estimated spend was **$0.852336**. The continuation retained all original records unchanged. The audit reconciled 360 attempts, 1,663 turns and 1,704 requested tool calls with SQLite, the schedule, grades, pricing and aggregates.
+
+| Included data | Matched sets | R6b savings vs full history | R6b savings vs R4 |
+|---|---:|---:|---:|
+| First pass | 60 | 3.60% | 17.68% |
+| Complete sets before pause | 110 | 0.92% | 11.97% |
+| All except the set split by the pause | 119 | 3.44% | 12.73% |
+| Full study | 120 | 3.49% | 12.78% |
+
+Cache state may have changed during the pause. Removing the single split set changed both estimates by less than 0.06 percentage points. This check cannot rule out effects on subsequent requests.
+
+The combined report, database and analysis are in `experiments/live-r7-20261226T201505373578Z-continued`. The original checkpoint remains in the sibling directory without the suffix. Both directories are local and ignored by Git. See [audit instructions](../benchmarks/README.md#verify-the-completed-december-26-study).
 
 ## Study design
 
@@ -45,65 +120,8 @@ R6b shortened 8 of 188 scripted reads, covering four distinct questions
 about LeRobot. The single-word probes cannot trigger a focused definition
 search. The live model can use such searches and can choose different files.
 The extra schema bytes outweighed first-read savings on FastAPI and pandas.
-Keep every question in the live study, including those with no shortening.
+The live study retained all 60 questions.
 No solve rates, paid savings or task completion times follow from this replay.
-
-## Live results through attempt 332 · December 26, 2026
-
-**R6b cost 0.92% less than baseline and solved two more attempts.** The observed savings fell short of the 15% target. R6b remains a candidate for localized reads. The evidence is too limited to choose a default policy for general coding tasks.
-
-The runner stopped at the estimated spending threshold after 332 of 360 attempts. Estimated spend reached $0.750179 across all attempts, up from $0.749088 after attempt 331. The threshold was checked after each attempt. All 60 questions ran once and 50 had a complete second pass. The second pass of `lerobot/transport_defaults` contains R4 and R6b only. The tables exclude those two attempts so that every strategy faces the same 110 question–repetition combinations.
-
-| Strategy | Solved | Input tokens | Estimated cost | Cost per solve | Cost at ordinary input rates |
-|---|---:|---:|---:|---:|---:|
-| Baseline | 105/110 (95.5%) | 2,798,412 | $0.239925 | $0.002285 | $0.291261 |
-| R4 compact search | 107/110 (97.3%) | 3,382,897 | $0.270043 | $0.002524 | $0.349185 |
-| R6b adaptive reads | 107/110 (97.3%) | 2,867,809 | $0.237711 | $0.002222 | $0.298323 |
-
-R6b used 2.48% more input tokens than baseline. Pricing all input at the ordinary rate while retaining output charges makes R6b 2.42% more expensive than baseline. Cache pricing changed the direction of the estimated cost difference.
-
-Against R4, R6b cost 11.97% less in aggregate and used 15.23% fewer input tokens. R6b was cheaper in 53 of 110 comparisons. Its median paired cost was 0.41% higher. Including the extra R4–R6b pair gives the 12.03% reduction shown in the raw report. The first pass alone, with one observation per strategy for each of the 60 questions, showed 3.60% lower R6b cost than baseline and 57 solves versus 58.
-
-### Where costs changed
-
-Negative values indicate savings against baseline. Each row compares all three strategies on the same attempts.
-
-| Repository | Matched sets | R4 cost change | R6b cost change | Solves, baseline / R4 / R6b |
-|---|---:|---:|---:|---:|
-| LeRobot | 33 | +15.68% | −7.45% | 32 / 33 / 33 |
-| FastAPI | 40 | −23.20% | −13.36% | 37 / 38 / 38 |
-| pandas | 37 | +35.48% | +10.46% | 36 / 36 / 36 |
-
-| Question type | Matched sets | R4 cost change | R6b cost change | R6b attempts with excerpts |
-|---|---:|---:|---:|---:|
-| Direct lookup | 28 | −2.29% | −24.92% | 11 |
-| Cross-file trace | 26 | +39.74% | +23.11% | 0 |
-| Behavior prediction | 29 | −24.28% | −27.53% | 1 |
-| Symptom investigation | 27 | −1.78% | −13.10% | 0 |
-
-### What the traces show
-
-R6b shortened 12 of 163 successful file reads in the matched set. Nine followed a definition search and three used the early shortcut. The 12 attempts covered seven distinct questions across all three repositories. All three strategies solved every one. R6b used 19,073 input tokens versus 62,626 for baseline and cost $0.002752 versus $0.008226. Those reductions of 69.54% in input and 66.55% in cost describe a subset selected by agent behavior. They cannot isolate the effect of pruning. R6b reread three files elsewhere and never requested a full file after an excerpt.
-
-The largest swing came from `pandas/display_truncation`. On the second pass R6b read the 725,069-byte `pandas/core/frame.py` and carried it into later requests. Its cumulative input was 583,974 tokens, versus 198,605 for R4 and 27,350 for baseline. No excerpt was returned. Excluding both repetitions of this question changes R6b savings versus baseline from 0.92% to 11.23%. Excluding this question and `lerobot/no_frames` reduces R6b savings versus R4 from 11.97% to 2.79%. Both questions remain in the main results.
-
-Across the 330 matched attempts, six misses involved returning `"yes"` or `null` where the grading key required a JSON boolean. Four involved miscounting dictionary keys retained by FastAPI. One baseline attempt exhausted the tool budget on `lerobot/text_limits`. No unsuccessful R6b attempt used an excerpt. Keep the frozen scores. Future questions should state the required JSON types explicitly.
-
-### Audit and next steps
-
-The local run is `experiments/live-r7-20261226T201505373578Z`. A read-only check reconciled 332 attempts, 1,536 turns and 1,555 requested tool calls with SQLite, the frozen schedule, grades and pricing. The full-run audit requires 360 attempts. These partial estimates are descriptive. The planned confidence intervals and quality decision remain open.
-
-The continuation passed an offline replay of entries 333–360 in a temporary database. It starts with baseline on `lerobot/transport_defaults`, the third strategy in a partially completed set. A separate test with simulated API responses verified the combined audit. Neither test contributes live observations.
-
-Use [the continuation command](../benchmarks/README.md#finish-the-december-26-checkpoint) to finish the paid study. The same 28 attempts cost about $0.116 on their first pass. A separate $0.15 stop threshold applies after each new attempt. The original report and database remain unchanged. The audit compares the combined result with the first pass, the 110 matched sets before the pause and a sensitivity check dropping the one set split across sessions. This last check cannot eliminate provider cache effects.
-
-### Large observations at the checkpoint
-
-In the 110 matched R6b attempts, 20 of 502 tool outputs shown to the model were at least 100,000 bytes each. They accounted for 7,101,687 of 11,828,114 formatted output bytes across requests (60.0%). Sixteen were file reads and four were searches. Counting every output size, 4,761,061 bytes were repeat presentations beyond the first. File reads contributed 3,334,627 of those repeated bytes (70.0%).
-
-These counts multiply each formatted tool result by the number of subsequent requests that included it. They exclude serialization overhead, prompts, tool schemas and model responses. They measure payload size and do not give a token or dollar estimate. The 100,000-byte cutoff is exploratory.
-
-For R8, test a file outline with an explicit full-read option separately from search limits. Track recovery calls, solve rate and cost per solve. Keep baseline, R4 and frozen R6b as references.
 
 ## Original live analysis plan
 
