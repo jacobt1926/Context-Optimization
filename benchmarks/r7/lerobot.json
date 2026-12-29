@@ -1,0 +1,275 @@
+[
+  {
+    "name": "dagger_keys",
+    "group": "lookup",
+    "question": "In DAggerKeyboardConfig, give the default pause_resume, correction and upload key names.",
+    "expected": {
+      "pause": "space",
+      "correction": "tab",
+      "upload": "enter"
+    },
+    "evidence": {
+      "rollout/configs.py": "correction: str = \"tab\""
+    }
+  },
+  {
+    "name": "env_reset",
+    "group": "lookup",
+    "question": "In ResetConfig, give the default reset_time_s and control_time_s as decimals and terminate_on_success as a boolean.",
+    "expected": {
+      "reset": 5.0,
+      "control": 20.0,
+      "terminate": true
+    },
+    "evidence": {
+      "envs/configs.py": "reset_time_s: float = 5.0"
+    }
+  },
+  {
+    "name": "model_location",
+    "group": "lookup",
+    "question": "In remote inference ModelConfig, give the default repo_or_path and device strings and whether revision is None.",
+    "expected": {
+      "repo": "",
+      "device": "cuda",
+      "unset": true
+    },
+    "evidence": {
+      "remote_inference/configs.py": "device: str = \"cuda\""
+    }
+  },
+  {
+    "name": "highlight_buffer",
+    "group": "lookup",
+    "question": "Give HighlightStrategyConfig defaults for ring_buffer_seconds (decimal), ring_buffer_max_memory_mb (integer), save_key and push_key.",
+    "expected": {
+      "seconds": 10.0,
+      "memory": 1024,
+      "save": "s",
+      "push": "h"
+    },
+    "evidence": {
+      "rollout/configs.py": "ring_buffer_max_memory_mb: int = 1024"
+    }
+  },
+  {
+    "name": "env_reward",
+    "group": "lookup",
+    "question": "In RewardClassifierConfig, give the default success_threshold and success_reward as decimals and whether pretrained_path is None.",
+    "expected": {
+      "threshold": 0.5,
+      "reward": 1.0,
+      "unset": true
+    },
+    "evidence": {
+      "envs/configs.py": "success_threshold: float = 0.5"
+    }
+  },
+  {
+    "name": "text_limits",
+    "group": "cross_file",
+    "question": "Trace the default remote server language settings. Give the enabled boolean and maximum input and output characters as integers.",
+    "expected": {
+      "enabled": false,
+      "input": 4096,
+      "output": 8192
+    },
+    "evidence": {
+      "remote_inference/configs.py": "language: LanguageConfig",
+      "inference/contracts.py": "DEFAULT_MAX_TEXT_OUTPUT_CHARS = 8192"
+    }
+  },
+  {
+    "name": "transport_defaults",
+    "group": "cross_file",
+    "question": "Follow ServerConfig.zenoh to give the transport configuration class, default mode string, maximum payload in bytes and open timeout in seconds (decimal).",
+    "expected": {
+      "config": "ZenohConfig",
+      "mode": "peer",
+      "bytes": 33554432,
+      "timeout": 10.0
+    },
+    "evidence": {
+      "remote_inference/configs.py": "zenoh: ZenohConfig",
+      "transport/zenoh.py": "max_payload_bytes: int = 32 * 1024 * 1024"
+    }
+  },
+  {
+    "name": "gamepad_action",
+    "group": "cross_file",
+    "question": "Follow the gamepad teleoperator factory. Give the implementation class, default use_gripper and hidapi_fallback booleans and integer action for the open command.",
+    "expected": {
+      "implementation": "GamepadTeleop",
+      "gripper": true,
+      "fallback": false,
+      "open": 2
+    },
+    "evidence": {
+      "teleoperators/utils.py": "return GamepadTeleop(config)",
+      "teleoperators/gamepad/configuration_gamepad.py": "hidapi_fallback: bool = False",
+      "teleoperators/gamepad/teleop_gamepad.py": "OPEN = 2"
+    }
+  },
+  {
+    "name": "act_timestamps",
+    "group": "cross_file",
+    "question": "Follow default ACT action delta indices into dataset timestamp resolution at 20 fps. Give the resolved action key string, number of offsets and last offset in seconds as a decimal.",
+    "expected": {
+      "key": "action",
+      "count": 100,
+      "last": 4.95
+    },
+    "evidence": {
+      "policies/act/configuration_act.py": "return list(range(self.chunk_size))",
+      "datasets/factory.py": "i / ds_meta.fps for i in cfg.action_delta_indices",
+      "utils/constants.py": "ACTION = \"action\""
+    }
+  },
+  {
+    "name": "pi_offsets",
+    "group": "cross_file",
+    "question": "With PI0Config chunk_size=8 and n_action_steps=3, trace the action timestamps for a 10 fps dataset. Give the helper name, number of offsets, and final offset as a decimal.",
+    "expected": {
+      "helper": "resolve_delta_timestamps",
+      "count": 8,
+      "last": 0.7
+    },
+    "evidence": {
+      "policies/pi0/configuration_pi0.py": "return list(range(self.chunk_size))",
+      "datasets/factory.py": "def resolve_delta_timestamps("
+    }
+  },
+  {
+    "name": "sampler_trim",
+    "group": "behavior",
+    "question": "EpisodeAwareSampler has half-open episode ranges [0,4), [4,6), [6,11). Drop one frame from each end, no shuffle or remapping. Give count and first and last emitted indices.",
+    "expected": {
+      "count": 5,
+      "first": 1,
+      "last": 9
+    },
+    "evidence": {
+      "datasets/sampler.py": "used &= lengths > 0"
+    }
+  },
+  {
+    "name": "cpu_batch",
+    "group": "behavior",
+    "question": "EvalConfig uses automatic batch sizing for 100 episodes. Give effective integer sizes for os.cpu_count() returning None, 16, and 128 respectively.",
+    "expected": {
+      "unknown": 2,
+      "sixteen": 11,
+      "large": 64
+    },
+    "evidence": {
+      "configs/default.py": "math.floor(cpu_cores * 0.7)"
+    }
+  },
+  {
+    "name": "dataset_filter",
+    "group": "behavior",
+    "question": "For otherwise valid DatasetConfig objects, give the exception class for episodes=[4,4], the exception class for eval_split=1.0, and number of entries left in exclude_episodes=[-2,3,7] after initialization. Treat each separately.",
+    "expected": {
+      "duplicates": "ValueError",
+      "split": "ValueError",
+      "remaining": 2
+    },
+    "evidence": {
+      "configs/default.py": "if episode >= 0"
+    }
+  },
+  {
+    "name": "goal_cap",
+    "group": "behavior",
+    "question": "For ensure_safe_goal_position with (goal, present) pairs a=(12,4), b=(-7,2) and a float cap 3.0 give the two safe targets as decimals. Which exception would a cap dictionary missing b raise?",
+    "expected": {
+      "a": 7.0,
+      "b": -1.0,
+      "error": "ValueError"
+    },
+    "evidence": {
+      "robots/utils.py": "safe_diff = max(safe_diff, -max_diff)"
+    }
+  },
+  {
+    "name": "sampler_resume",
+    "group": "behavior",
+    "question": "An unshuffled EpisodeAwareSampler with a single range [10,15) and no drops loads epoch 4 and start_index 2. After exhausting one iterator give the first index it emitted, count emitted, and resulting state_dict epoch and start_index.",
+    "expected": {
+      "first": 12,
+      "count": 3,
+      "epoch": 5,
+      "start": 0
+    },
+    "evidence": {
+      "datasets/sampler.py": "self._epoch += 1"
+    }
+  },
+  {
+    "name": "ensemble_fails",
+    "group": "investigation",
+    "question": "A user enables temporal ensembling for ACT with coefficient 0.01 and all other defaults. Identify the configuration class that rejects this, exception class, offending field name and the required integer value.",
+    "expected": {
+      "config": "ACTConfig",
+      "error": "NotImplementedError",
+      "field": "n_action_steps",
+      "required": 1
+    },
+    "evidence": {
+      "policies/act/configuration_act.py": "self.temporal_ensemble_coeff is not None and self.n_action_steps > 1"
+    }
+  },
+  {
+    "name": "rollout_missing",
+    "group": "investigation",
+    "question": "An otherwise valid DAgger rollout has neither teleoperator nor recording dataset. Identify the top-level configuration class, first missing CLI flag and next missing CLI flag after fixing the first. Include leading dashes.",
+    "expected": {
+      "config": "RolloutConfig",
+      "first": "--teleop.type",
+      "next": "--dataset.repo_id"
+    },
+    "evidence": {
+      "rollout/configs.py": "strategy.requires_teleop and self.teleop is None"
+    }
+  },
+  {
+    "name": "remote_recording",
+    "group": "investigation",
+    "question": "An evaluation crashes during configuration when given a recording repository ID alone. Identify the config class, exception class and boolean field that must be enabled (bare name).",
+    "expected": {
+      "config": "EvalConfig",
+      "error": "ValueError",
+      "field": "recording"
+    },
+    "evidence": {
+      "configs/default.py": "eval.recording_repo_id requires eval.recording=true"
+    }
+  },
+  {
+    "name": "clamped_motor",
+    "group": "investigation",
+    "question": "An SO follower receives elbow.pos=12.0 while the current position is 4.0 and max_relative_target=2.0. Identify the helper limiting motion, the bus register name used for the write and the returned elbow.pos as a decimal.",
+    "expected": {
+      "helper": "ensure_safe_goal_position",
+      "register": "Goal_Position",
+      "value": 6.0
+    },
+    "evidence": {
+      "robots/so_follower/so_follower.py": "self.bus.sync_write(\"Goal_Position\", goal_pos)",
+      "robots/utils.py": "safe_goal_pos = present_pos + safe_diff"
+    }
+  },
+  {
+    "name": "no_frames",
+    "group": "investigation",
+    "question": "Training sees no valid frames after removing two leading and two trailing frames from every four-frame episode. Identify the sampler class and exception class, and give the minimum original integer episode length that survives.",
+    "expected": {
+      "sampler": "EpisodeAwareSampler",
+      "error": "ValueError",
+      "minimum": 5
+    },
+    "evidence": {
+      "datasets/sampler.py": "No valid frames remain"
+    }
+  }
+]

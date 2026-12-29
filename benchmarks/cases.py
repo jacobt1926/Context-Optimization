@@ -3,6 +3,7 @@ import json
 from dataclasses import dataclass
 
 from .study import GROUPS
+from .r6 import GROUPS as R6_GROUPS
 
 
 @dataclass(frozen=True)
@@ -94,16 +95,21 @@ class Suite:
     cases: tuple[Case, ...]
 
 
-STUDY = tuple(
-    Case(name, question, answer, tuple("src/lerobot/" + path for path in evidence),
-         group, tuple(evidence.values()))
-    for group, cases in GROUPS.items()
-    for name, question, answer, evidence in cases
-)
+def _study_cases(groups):
+    return tuple(
+        Case(name, question, answer, tuple("src/lerobot/" + path for path in evidence),
+             group, tuple(evidence.values()))
+        for group, cases in groups.items()
+        for name, question, answer, evidence in cases
+    )
 
+
+STUDY = _study_cases(GROUPS)
+R6 = _study_cases(R6_GROUPS)
 LEROBOT_REV = "53feaef37b67e8f4c23b6953e880ff535e39d6fe"
 SUITES = {
     "agent": Suite("85b1188809fbf61708a6096462eca4e0eb8f6f28", (".",), 9, AGENT),
     "lerobot": Suite(LEROBOT_REV, ("src/lerobot", "tests"), 922, LEROBOT),
+    "lerobot-r6": Suite(LEROBOT_REV, ("src/lerobot", "tests"), 922, R6),
     "lerobot-study": Suite(LEROBOT_REV, ("src/lerobot", "tests"), 922, STUDY),
 }

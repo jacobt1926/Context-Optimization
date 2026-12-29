@@ -101,6 +101,18 @@ def aggregate(rows):
         out["limits"] = sum(r["status"] in ("tool_limit", "turn_limit") for r in rows)
     if rows and rows[0]["model"] == "scripted-replay":
         out["solved"] = out["solved_per_attempt"] = None
+    if rows and "uncached_cost" in rows[0]:
+        costs = [r["uncached_cost"] for r in rows]
+        out["uncached_cost"] = sum(costs) if None not in costs else None
+        selections = [s for r in rows for s in r.get("selections", [])]
+        out["selected_reads"] = sum(s["reason"] == "selected" for s in selections)
+        out["early_reads"] = sum(s["reason"] == "selected" and s["origin"] == "early"
+                                 for s in selections)
+        out["recovery_reads"] = sum(r["recovery_reads"] for r in rows)
+        if "outlines" in rows[0]:
+            for key in ("outlines", "sections", "outline_full_reads", "invalid_sections"):
+                out[key] = sum(row[key] for row in rows)
+        out["selection_reasons"] = dict(Counter(s["reason"] for s in selections))
     return out
 
 
@@ -121,7 +133,13 @@ def compare(rows, control="baseline", candidate="mask-2"):
             solved = [name for name in (control, candidate) if pair[name]["success"] == 1]
             outcomes["both" if len(solved) == 2 else solved[0] if solved else "neither"] += 1
         summary["solved_by"] = dict(outcomes)
-    for key in ("total_cost", "input_tokens", "request_bytes"):
+    metrics = ["total_cost", "input_tokens", "request_bytes"]
+    if rows and "uncached_cost" in rows[0]:
+        metrics.append("uncached_cost")
+        if rows[0]["model"] != "scripted-replay" and valid:
+            summary["solve_rate_delta"] = sum((p[candidate]["success"] == 1) -
+                                              (p[control]["success"] == 1) for p in valid) / len(valid)
+    for key in metrics:
         known = [p for p in valid if all(r.get(key) is not None for r in p.values())]
         base = sum(p[control][key] for p in known)
         masked = sum(p[candidate][key] for p in known)

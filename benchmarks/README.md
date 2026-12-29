@@ -1,6 +1,225 @@
 # Does changing tool output save money without losing correct answers?
 
-[Experiment 4](../analysis/experiment_04.md) compares full history with a reversible search result format. Both strategies keep all history. Use the frozen v4 instructions below for new runs.
+## R9a-V paired baseline validation
+
+**Completed December 28, 2026.** The [paired results](../analysis/experiment_09av.md)
+show 69.01% lower estimated cost and 115 versus 116 correct answers per 120
+attempts. Both arms used the same 60 development questions twice. R9a is
+frozen for a fresh test. No held-out run has started.
+
+The [per-attempt CSV](../analysis/r9av_metrics.csv) omits prompts, answers,
+paths and raw tool outputs. Sum total_cost by strategy, then subtract the
+ratio of optimized to baseline cost from one. Count a blank success field
+as unsolved. Costs are in USD and elapsed times in seconds.
+
+Run this from the repository root for an offline check.
+
+```powershell
+python -B -m analysis.r9av
+```
+
+Start or resume the paid study with the same command each time.
+
+```powershell
+python -B -m analysis.r9av --live
+```
+
+The paid command sends prompts and selected public source to the API. The completed study
+cost an estimated $0.45. The runner checks the $0.75 estimated threshold **after**
+each attempt, so the final attempt can exceed it. Missing provider usage can
+also affect actual billing. Use the same local Python environment as R9a.
+
+The first live directory is `experiments/live-r9av`. A connection error or
+timeout leaves a checkpoint. The next invocation validates the latest
+checkpoint, keeps the complete pairs, repeats both sides of the interrupted
+pair and appends `-continued` to the new directory. Recorded costs of
+interrupted attempts count toward the same threshold. The command refuses
+to duplicate an active or completed study. It writes `runs.db`, `report.json`
+and, after successful verification, `analysis.json`. To repeat just the audit,
+run `python -B -m analysis.experiment_08 $runDirectory` using the final directory.
+
+### Design and interpretation
+
+The control uses full history, plain file reads, raw searches and the original
+tool schemas. R9a keeps full history, compact search, automatic excerpts,
+outlines and direct ranges. The original R9a code fingerprint is unchanged.
+`phase_a_r9av.json` also pins the validation and reporting code.
+
+Use the same 60 questions, three pinned repositories, grading rules, model,
+12-turn limit and 12-call limit. The two attempts for a question are adjacent
+with independent histories. Each repository starts with each strategy ten
+times on pass one. Pass two reverses each pair. Live prompts receive no anchors.
+
+Report the reduction in summed estimated cost over 120 pairs and the change in
+solves per attempt. Include failures and limit stops. Inspect cost per solve,
+tokens, elapsed time, ordinary-rate cost, order, repeated reads, changed solves
+and sensitivity to the largest pair's question. Resample questions within
+repository and task type, keeping both passes together. Evaluate the 15%
+savings target and whether the 95% interval allows more than five percentage
+points of solve-rate loss. These are familiar development questions. Reserve
+generalization claims for a fresh dataset.
+
+### Offline verification on December 28
+
+All 240 scripted attempts passed the audit. Per-turn request sizes matched
+all 120 earlier R7 baseline traces and all 120 R9a traces. The first scenario
+uses known evidence to choose 41-line windows. The second omits direct ranges
+and asks for the whole file after any outline.
+
+| Scenario | Baseline request bytes | R9a request bytes | Reduction |
+|---|---:|---:|---:|
+| Guided windows | 16,581,369 | 5,503,381 | 66.81% |
+| Full recovery after outlines | 16,581,369 | 15,257,632 | 7.98% |
+
+Keep the scenarios separate. Neither measures live cost or correctness.
+
+## R9a direct line reads
+
+R9a pairs R8 with optional 1-based inclusive `start_line` and `end_line` on
+any file read. Both bounds must be integers. Omit `symbol` for a range.
+The reader caps the end at EOF and rejects a start beyond EOF. A full
+read is still available with `symbol=""`. Search and grading are unchanged.
+See [the R9a replay](../analysis/experiment_09a.md) for assumptions and results.
+
+From the project root, use the same sources as R8. These commands are offline.
+
+```powershell
+python -B -m unittest discover -s tests
+python -B -m analysis.replay_r9a experiments/live-r8-20261227T214411721786Z
+python -B -m benchmarks --suite r9a --frozen
+python -B -m analysis.experiment_08 $runDirectory
+```
+
+Set `$runDirectory` to the directory printed by the benchmark. The shared
+R8/R9a audit checks the corresponding frozen protocol, SQLite and report.
+The first offline pass uses known anchors for 41-line windows in R9a.
+R8 follows its original guided section replay. The second pass uses no
+direct ranges and requests full recovery after outlines in both arms.
+Keep these scenarios separate. Live prompts never receive evidence anchors.
+
+The paid command `python -B -m benchmarks --suite r9a --frozen --live` starts
+a new 240-attempt comparison. It sends prompts and selected public source
+to the API. The runner checks the estimated $0.75 threshold after each
+attempt, so the last attempt can exceed it. Inspect any existing run before
+starting another. Audit a complete live run with the same audit command.
+
+### Resume a dropped R9a connection
+
+For the December 27 interruption on attempt 186, run the following from the project root.
+
+```powershell
+python -B -m analysis.resume_r9a --live
+```
+
+Omit `--live` for an offline check. The default source is
+`experiments/live-r9a-20261227T232523619235Z`. An optional positional
+directory selects a different stopped R9a run. The command follows existing
+`-continued` directories and refuses to restart a completed or active run.
+After another connection error, use the same command again.
+
+The original files stay intact. Each continuation copies the verified pairs
+into a fresh directory, repeats both arms of the broken pair, and audits
+the combined results on completion. In this run that preserves 92 pairs
+and schedules attempts 185 through 240. Known costs of discarded attempts
+still count toward the original post-attempt threshold. The provider may
+have processed an unanswered request, so actual billing can differ.
+A pause may affect cache hits. The combined report records each restart.
+
+## R8 large Python file outlines
+
+For the original R8 frozen runner use commit `6c9bd96` on
+`experiment/r8-outlines`. The current runner has a new fingerprint.
+
+
+R8 pairs R6b with the same policy plus an outline fallback on the 60 R7
+questions. See [experiment 8](../analysis/experiment_08.md) for the decision
+rules, audited results, R9 plan and replay assumptions. Use the same three source locations as R7.
+
+The December 27 live study is complete. To audit it again locally without
+starting another paid run, use `python -B -m analysis.experiment_08 experiments/live-r8-20261227T214411721786Z`.
+
+```powershell
+python -B -m unittest discover -s tests
+python -B -m benchmarks --suite r8 --frozen
+python -B -m analysis.experiment_08 $runDirectory
+```
+
+For the audit, set `$runDirectory` to the directory printed by the runner.
+The default replay compares two separate scenarios. Read `by_scenario` for
+scripted request sizes. Neither scenario predicts accuracy or dollar savings.
+
+Only the explicit command `python -B -m benchmarks --suite r8 --frozen --live`
+starts a paid R8 comparison. It runs 240 attempts, sends prompts and selected
+public source to the provider, and checks a $0.75 estimated threshold after
+each attempt. The final attempt can take the total over that amount. Restarting
+the command creates another study. Preserve any partial result before deciding
+how to proceed. Audit completed live runs with the same audit command above.
+
+## R7 cross-repository validation
+
+The R8 runner has a new fingerprint. For a fresh frozen R7 replay use the
+original R7 revision `07a8b5e` on `experiment/r7-cross-repo`. The existing R7 results
+can still be audited from the R8 checkout.
+
+Run the complete offline check from the project root with Python, Git,
+python-dotenv and openai 3.74.1. The local workspace already has the three
+source snapshots available.
+
+```powershell
+python -B -m unittest discover -s tests
+python -B -m benchmarks --suite r7 --frozen
+```
+
+For a fresh checkout, supply the following inputs. Paths for FastAPI and
+pandas point at the package directory containing `__init__.py`. The runner
+copies only Python files, checks counts and content digests, and checks all
+evidence anchors before creating an API client.
+
+| Input | Source | Python files | Default location |
+|---|---|---:|---|
+| `--repo` | LeRobot Git checkout containing 53feaef37b67e8f4c23b6953e880ff535e39d6fe | 922 | `$HOME/lerobot` |
+| `--fastapi` | fastapi/ from fastapi/fastapi 0.115.12 at 628c34e0cae200564d191c95d7edea78c88c4b5e | 44 | `experiments/r7-sources/fastapi`, then installed package |
+| `--pandas` | pandas 3.1.1 installed package at 3dcc6fbbbebc5e85dd3e83fe49b382ca7735cae1 | 1,440 | Current Python environment |
+
+If a digest differs, check the release, file list and generated Python version
+module. The pandas snapshot includes its packaged tests. FastAPI excludes the
+external tests and docs. LeRobot uses src/lerobot and tests. Compare strategies
+within the same snapshot. Raw file counts across packages are poor proxies for
+difficulty.
+
+The paid command is `python -B -m benchmarks --suite r7 --frozen --live`.
+It sends selected public source and prompts to the provider. The runner
+checks the frozen settings automatically for live R7 and uses the existing
+0.75 USD estimate as a single stop threshold across all repositories. It checks
+after each attempt, so the last attempt can take the total above that amount.
+Stopping early produces a partial report. Starting a new command schedules
+all attempts again. Do not run it to continue the December 26 checkpoint.
+
+### Verify the completed December 26 study
+
+All 360 attempts are complete. The following command audits the existing
+local results and regenerates `analysis.json` without any API calls.
+
+```powershell
+python -B -m analysis.experiment_07 experiments/live-r7-20261226T201505373578Z-continued
+```
+
+The original 332 attempts remain in the sibling directory without the
+`-continued` suffix. The one-time continuation used `analysis.resume_r7`
+with a separate $0.15 stop threshold. It preserved the original order,
+checked the checkpoint and copied its database before running entries
+333–360. It refuses to overwrite the completed run. The audit reports
+sensitivity to the pause alongside the full results.
+
+See [the R7 results](../analysis/experiment_07.md) for comparisons, interpretation
+and validation criteria. Raw data and copied package sources stay under the
+ignored experiments directory.
+
+## Earlier experiments
+
+[Experiment 5](../analysis/experiment_05.md) compares R4 with structural file reads. R5 saved 7.15% overall and solved 44/48 attempts against 46/48 for R4. The results vary by evidence group. This branch has a new runner fingerprint. Use commit 0aa24aa to reproduce the frozen R4 study below.
+
+[Experiment 4](../analysis/experiment_04.md) compares full history with a reversible search result format. Both strategies keep all history. 
 
 **Phase A - repository comprehension.** [Experiment 1](../analysis/experiment_01.md) and [Experiment 2](../analysis/experiment_02.md) found that masking older outputs hurt multi-file performance. In [Experiment 3](../analysis/experiment_03.md), retaining successful reads matched full history at 64/72 solves and eliminated repeat file requests. It used 14.9% fewer input tokens but cost 22.6% more. In Experiment 4, compact search solved 90/96 versus 88/96 for full history and cost 11.45% less. Three questions accounted for nearly all net savings. The 95% interval for savings includes zero, and the 15% cost target remains open. Full history remains the control for fresh-task validation. The next phases are bug diagnosis and then patch generation with hidden tests.
 
