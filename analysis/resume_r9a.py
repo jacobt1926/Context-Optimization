@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from analysis.experiment_08 import audit, paired_plan, verify
+from analysis.experiment_08 import VALIDATIONS, audit, paired_plan, verify
 from benchmarks import __main__ as runner, validation as v
 from benchmarks.report import aggregate, compare, summarize
 from database import initialize_database
@@ -63,7 +63,7 @@ def copy_prefix(source, conn, start):
 
 def save(directory, report, reason=None):
     rows = report["tasks"]
-    arms = ("baseline", "r9a") if report["config"].get("suite") == "r9av" else ARMS
+    arms = ("baseline", "r9a") if report["config"].get("suite") in VALIDATIONS else ARMS
     report["totals"] = {arm: aggregate([r for r in rows if r["strategy"] == arm])
                         for arm in arms if any(r["strategy"] == arm for r in rows)}
     report["comparison"] = compare(rows, *arms)
@@ -109,7 +109,7 @@ def remaining(conn, roots, directory, report, plan, paid, client=None):
             if result.status != "completed" or row["calls_error"] or (
                     row["calls_executed"] != 1 + len(case.reads) + driver.expansions):
                 raise ValueError(f"Replay failed at {i+1}")
-            if report["config"]["suite"] != "r9av":
+            if report["config"]["suite"] not in VALIDATIONS:
                 continue
         counts = Counter(s["reason"] for s in result.selections)
         row.update(case=case.name, group=case.group, repetition=rep, error_type=result.error,

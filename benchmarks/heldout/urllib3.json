@@ -1,0 +1,444 @@
+[
+  {
+    "name": "retry_defaults",
+    "group": "lookup",
+    "question": "Give the Retry constructor default total, Retry.DEFAULT's total, DEFAULT_BACKOFF_MAX and DEFAULT_RETRY_AFTER_MAX in seconds for the last two fields.",
+    "expected": {
+      "constructor": 10,
+      "shared": 3,
+      "backoff": 120,
+      "retry_after": 21600
+    },
+    "evidence": {
+      "util/retry.py": [
+        "total: bool | int | None = 10,",
+        "Retry.DEFAULT = Retry(3)",
+        "DEFAULT_BACKOFF_MAX = 120",
+        "DEFAULT_RETRY_AFTER_MAX: typing.Final[int] = 21600"
+      ]
+    }
+  },
+  {
+    "name": "queue_settings",
+    "group": "lookup",
+    "question": "For HTTPConnectionPool give the inherited QueueCls name, constructor defaults for maxsize and block, and the number of None entries initially enqueued with maxsize=4.",
+    "expected": {
+      "queue": "LifoQueue",
+      "size": 1,
+      "block": false,
+      "placeholders": 4
+    },
+    "evidence": {
+      "connectionpool.py": [
+        "QueueCls = queue.LifoQueue",
+        "maxsize: int = 1,",
+        "block: bool = False,",
+        "for _ in range(maxsize):",
+        "self.pool.put(None)"
+      ]
+    }
+  },
+  {
+    "name": "json_request",
+    "group": "lookup",
+    "question": "In RequestMethods.request, give the default Content-Type used for a JSON payload with no headers, the encoding applied, the ensure_ascii value and the exception class for providing both body and json as non-None values.",
+    "expected": {
+      "type": "application/json",
+      "encoding": "utf-8",
+      "ascii": false,
+      "error": "TypeError"
+    },
+    "evidence": {
+      "_request_methods.py": [
+        "if json is not None and body is not None:",
+        "raise TypeError(",
+        "headers[\"Content-Type\"] = \"application/json\"",
+        "body = _json.dumps(json, separators=(\",\", \":\"), ensure_ascii=False).encode(",
+        "\"utf-8\""
+      ]
+    }
+  },
+  {
+    "name": "redirect_set",
+    "group": "lookup",
+    "question": "In BaseHTTPResponse, give the count of REDIRECT_STATUSES, its last code, the lowercase header key read by get_redirect_location and whether that method returns False for status 200.",
+    "expected": {
+      "count": 5,
+      "last": 308,
+      "header": "location",
+      "returns_false": true
+    },
+    "evidence": {
+      "response.py": [
+        "REDIRECT_STATUSES = [301, 302, 303, 307, 308]",
+        "if self.status in self.REDIRECT_STATUSES:",
+        "return self.headers.get(\"location\")",
+        "return False"
+      ]
+    }
+  },
+  {
+    "name": "pool_key",
+    "group": "lookup",
+    "question": "In _default_key_normalizer give the default key_blocksize, the type name used for non-null headers, the type name used for socket_options lists and the field prefix (include underscore).",
+    "expected": {
+      "size": 16384,
+      "headers": "frozenset",
+      "sockets": "tuple",
+      "prefix": "key_"
+    },
+    "evidence": {
+      "poolmanager.py": [
+        "_DEFAULT_BLOCKSIZE = 16384",
+        "context[key] = frozenset(context[key].items())",
+        "context[\"socket_options\"] = tuple(socket_opts)",
+        "context[\"key_\" + key] = context.pop(key)",
+        "context[\"key_blocksize\"] = _DEFAULT_BLOCKSIZE"
+      ]
+    }
+  },
+  {
+    "name": "backoff_reset",
+    "group": "behavior",
+    "question": "A Retry history in chronological order has two errors, one redirect with a location, then three errors with no redirect locations. With backoff_factor=2, backoff_jitter=0 and backoff_max=7, give the counted error streak, uncapped delay and final capped delay, in whole seconds.",
+    "expected": {
+      "streak": 3,
+      "uncapped": 8,
+      "final": 7
+    },
+    "evidence": {
+      "util/retry.py": [
+        "takewhile(lambda x: x.redirect_location is None, reversed(self.history))",
+        "backoff_value = self.backoff_factor * (2 ** (consecutive_errors_len - 1))",
+        "return float(max(0, min(self.backoff_max, backoff_value)))"
+      ]
+    }
+  },
+  {
+    "name": "timeout_budget",
+    "group": "behavior",
+    "question": "For Timeout(total=9, connect=12, read=8), give connect_timeout, read_timeout before start_connect, and read_timeout at 4 and 11 seconds elapsed since start_connect. Use whole seconds.",
+    "expected": {
+      "connect": 9,
+      "before": 8,
+      "four": 5,
+      "eleven": 0
+    },
+    "evidence": {
+      "util/timeout.py": [
+        "return min(self._connect, self.total)  # type: ignore[type-var]",
+        "if self._start_connect is None:",
+        "return self._read",
+        "return max(0, min(self.total - self.get_connect_duration(), self._read))"
+      ]
+    }
+  },
+  {
+    "name": "length_rules",
+    "group": "behavior",
+    "question": "For a non-chunked HTTPResponse, what length does _init_length give a 200 GET with Content-Length '8, 8', what exception is raised for '8, 9', and what length does a 200 HEAD with '8' get?",
+    "expected": {
+      "same": 8,
+      "different": "InvalidHeader",
+      "head": 0
+    },
+    "evidence": {
+      "response.py": [
+        "lengths = {int(val) for val in content_length.split(\",\")}",
+        "raise InvalidHeader(",
+        "length = lengths.pop()",
+        "if status in (204, 304) or 100 <= status < 200 or request_method == \"HEAD\":",
+        "length = 0"
+      ]
+    }
+  },
+  {
+    "name": "retry_methods",
+    "group": "behavior",
+    "question": "For a default Retry(), give is_retry results for GET 429 with Retry-After present, POST 429 with that header, and GET 503 without that header. Assume no custom status_forcelist.",
+    "expected": {
+      "get429": true,
+      "post429": false,
+      "get503": false
+    },
+    "evidence": {
+      "util/retry.py": [
+        "[\"HEAD\", \"GET\", \"PUT\", \"DELETE\", \"OPTIONS\", \"TRACE\"]",
+        "RETRY_AFTER_STATUS_CODES = frozenset([413, 429, 503])",
+        "respect_retry_after_header: bool = True,",
+        "self.status_forcelist = status_forcelist or set()",
+        "if self.allowed_methods and method.upper() not in self.allowed_methods:",
+        "if not self._is_method_retryable(method):",
+        "and has_retry_after",
+        "and (status_code in self.RETRY_AFTER_STATUS_CODES)"
+      ]
+    }
+  },
+  {
+    "name": "pool_overrides",
+    "group": "behavior",
+    "question": "A PoolManager has connection_pool_kw containing block=True and maxsize=4. _merge_pool_kwargs receives block=None, maxsize=2 and retries=None. Is block present in the result, what is its maxsize, is retries present, and what is the original manager's maxsize afterward?",
+    "expected": {
+      "block_present": false,
+      "size": 2,
+      "retries_present": false,
+      "original": 4
+    },
+    "evidence": {
+      "poolmanager.py": [
+        "base_pool_kwargs = self.connection_pool_kw.copy()",
+        "if value is None:",
+        "del base_pool_kwargs[key]",
+        "except KeyError:",
+        "base_pool_kwargs[key] = value"
+      ]
+    }
+  },
+  {
+    "name": "pool_eviction",
+    "group": "cross_file",
+    "question": "PoolManager(num_pools=2) caches distinct pool keys A then B, retrieves A, then inserts C. Give the backing cache class, the evicted key letter and the popitem last flag used to evict it.",
+    "expected": {
+      "cache": "RecentlyUsedContainer",
+      "evicted": "B",
+      "last": false
+    },
+    "evidence": {
+      "poolmanager.py": [
+        "self.pools = RecentlyUsedContainer(num_pools)"
+      ],
+      "_collections.py": [
+        "item = self._container.pop(key)",
+        "self._container[key] = item",
+        "if len(self._container) > self._maxsize:",
+        "evicted_item = self._container.popitem(last=False)"
+      ]
+    }
+  },
+  {
+    "name": "multipart_fields",
+    "group": "cross_file",
+    "question": "For request_encode_body with nonempty fields, default multipart encoding, boundary 'XYZ' and no existing Content-Type, give the encoder function, the exact Content-Type and the header mapping method used to preserve existing values.",
+    "expected": {
+      "encoder": "encode_multipart_formdata",
+      "type": "multipart/form-data; boundary=XYZ",
+      "method": "setdefault"
+    },
+    "evidence": {
+      "_request_methods.py": [
+        "body, content_type = encode_multipart_formdata(",
+        "fields, boundary=multipart_boundary",
+        "extra_kw[\"headers\"].setdefault(\"Content-Type\", content_type)"
+      ],
+      "filepost.py": [
+        "content_type = f\"multipart/form-data; boundary={boundary}\"",
+        "return body.getvalue(), content_type"
+      ]
+    }
+  },
+  {
+    "name": "no_body",
+    "group": "cross_file",
+    "question": "Trace HTTPConnection.request through body_to_chunks with body=None, chunked=False and no supplied headers. Will GET automatically add Content-Length? Will POST add it, and what exact string value is sent for POST?",
+    "expected": {
+      "get": false,
+      "post": true,
+      "value": "0"
+    },
+    "evidence": {
+      "connection.py": [
+        "chunks_and_cl = body_to_chunks(body, method=method, blocksize=self.blocksize)",
+        "if content_length is None:",
+        "if chunks is not None:",
+        "self.putheader(\"Content-Length\", str(content_length))"
+      ],
+      "util/request.py": [
+        "_METHODS_NOT_EXPECTING_BODY = {\"GET\", \"HEAD\", \"DELETE\", \"TRACE\", \"OPTIONS\", \"CONNECT\"}",
+        "chunks = None",
+        "if method.upper() not in _METHODS_NOT_EXPECTING_BODY:",
+        "content_length = 0",
+        "content_length = None"
+      ]
+    }
+  },
+  {
+    "name": "port_choice",
+    "group": "cross_file",
+    "question": "Trace the module-level connection_from_url for 'https://example.org/path' without an explicit port. Give the pool class, numeric port and the pool's ConnectionCls name.",
+    "expected": {
+      "pool": "HTTPSConnectionPool",
+      "port": 443,
+      "connection": "HTTPSConnection"
+    },
+    "evidence": {
+      "connectionpool.py": [
+        "port = port or port_by_scheme.get(scheme, 80)",
+        "return HTTPSConnectionPool(host, port=port, **kw)  # type: ignore[arg-type]",
+        "ConnectionCls: type[BaseHTTPSConnection] = HTTPSConnection"
+      ],
+      "connection.py": [
+        "port_by_scheme = {\"http\": 80, \"https\": 443}"
+      ]
+    }
+  },
+  {
+    "name": "timer_clone",
+    "group": "cross_file",
+    "question": "HTTPConnectionPool._get_timeout receives a Timeout whose timer has started. Name the method used to make a fresh object, say whether the new timer is already started, and name the exception from calling get_connect_duration on that new object immediately.",
+    "expected": {
+      "method": "clone",
+      "started": false,
+      "error": "TimeoutStateError"
+    },
+    "evidence": {
+      "connectionpool.py": [
+        "if isinstance(timeout, Timeout):",
+        "return timeout.clone()"
+      ],
+      "util/timeout.py": [
+        "self._start_connect: float | None = None",
+        "return Timeout(connect=self._connect, read=self._read, total=self.total)",
+        "if self._start_connect is None:",
+        "raise TimeoutStateError("
+      ]
+    }
+  },
+  {
+    "name": "redirect_post",
+    "group": "investigation",
+    "question": "Trace a PoolManager POST receiving a 303 with a valid same-host Location. Assuming retries remain, give the next request method, whether the body becomes None, the header-cleanup helper and whether an existing Digest header survives that helper.",
+    "expected": {
+      "method": "GET",
+      "cleared": true,
+      "helper": "_prepare_for_method_change",
+      "digest_survives": false
+    },
+    "evidence": {
+      "response.py": [
+        "REDIRECT_STATUSES = [301, 302, 303, 307, 308]",
+        "return self.headers.get(\"location\")"
+      ],
+      "poolmanager.py": [
+        "redirect_location = redirect and response.get_redirect_location()",
+        "method = \"GET\"",
+        "kw[\"body\"] = None",
+        "kw[\"headers\"] = HTTPHeaderDict(kw[\"headers\"])._prepare_for_method_change()"
+      ],
+      "_collections.py": [
+        "def _prepare_for_method_change(self) -> Self:",
+        "\"Digest\",",
+        "self.discard(header)"
+      ]
+    }
+  },
+  {
+    "name": "failed_tell",
+    "group": "investigation",
+    "question": "HTTPConnectionPool.urlopen first sees body_pos=None and a body whose tell raises OSError. A retry uses the recorded position. Name the position-tracking helper, the sentinel variable it recorded, the exception raised on rewind and that exception's direct base class.",
+    "expected": {
+      "helper": "set_file_position",
+      "sentinel": "_FAILEDTELL",
+      "error": "UnrewindableBodyError",
+      "base": "HTTPError"
+    },
+    "evidence": {
+      "connectionpool.py": [
+        "body_pos = set_file_position(body, body_pos)",
+        "body_pos=body_pos,"
+      ],
+      "util/request.py": [
+        "rewind_body(body, pos)",
+        "except OSError:",
+        "pos = _FAILEDTELL",
+        "elif body_pos is _FAILEDTELL:",
+        "raise UnrewindableBodyError("
+      ],
+      "exceptions.py": [
+        "class UnrewindableBodyError(HTTPError):"
+      ]
+    }
+  },
+  {
+    "name": "exhausted_status",
+    "group": "investigation",
+    "question": "HTTPConnectionPool.urlopen receives a nonredirect GET 503 using Retry(total=0, status_forcelist=[503], raise_on_status=False). Give the result of is_retry, the exception class raised by increment, whether this branch drains the response before returning it, and whether another request is made.",
+    "expected": {
+      "retryable": true,
+      "error": "MaxRetryError",
+      "drained": false,
+      "another": false
+    },
+    "evidence": {
+      "connectionpool.py": [
+        "if retries.is_retry(method, response.status, has_retry_after):",
+        "retries = retries.increment(method, url, response=response, _pool=self)",
+        "except MaxRetryError:",
+        "if retries.raise_on_status:",
+        "return response"
+      ],
+      "util/retry.py": [
+        "if self.status_forcelist and status_code in self.status_forcelist:",
+        "return True",
+        "return min(retry_counts) < 0",
+        "if new_retry.is_exhausted():",
+        "raise MaxRetryError(_pool, url, reason) from reason  # type: ignore[arg-type]"
+      ],
+      "exceptions.py": [
+        "class MaxRetryError(RequestError):"
+      ]
+    }
+  },
+  {
+    "name": "timeout_read",
+    "group": "investigation",
+    "question": "During HTTPConnectionPool._make_request the connection stays open, Timeout(total=5, read=9) has run for 6 seconds, and the code is about to receive the response. Give the computed whole-second read timeout, exception raised before receiving, and its two direct base classes in declaration order.",
+    "expected": {
+      "seconds": 0,
+      "error": "ReadTimeoutError",
+      "first": "TimeoutError",
+      "second": "RequestError"
+    },
+    "evidence": {
+      "util/timeout.py": [
+        "return max(0, min(self.total - self.get_connect_duration(), self._read))"
+      ],
+      "connectionpool.py": [
+        "if not conn.is_closed:",
+        "if read_timeout == 0:",
+        "raise ReadTimeoutError("
+      ],
+      "exceptions.py": [
+        "class ReadTimeoutError(TimeoutError, RequestError):"
+      ]
+    }
+  },
+  {
+    "name": "manager_retries",
+    "group": "investigation",
+    "question": "A PoolManager is constructed with retries=2. Trace how the manager and HTTPConnectionPool avoid disabling redirects on the Retry instance when per-pool redirects are suppressed. Give the manager's conversion method name, the per-pool redirect flag, whether urlopen reconverts that already-created Retry, and its raise_on_redirect flag.",
+    "expected": {
+      "method": "from_int",
+      "redirect": false,
+      "reconverted": false,
+      "raise_on_redirect": true
+    },
+    "evidence": {
+      "poolmanager.py": [
+        "retries = Retry.from_int(retries)",
+        "connection_pool_kw[\"retries\"] = retries",
+        "kw[\"redirect\"] = False"
+      ],
+      "connectionpool.py": [
+        "if not isinstance(retries, Retry):",
+        "retries = Retry.from_int(retries, redirect=redirect, default=self.retries)"
+      ],
+      "util/retry.py": [
+        "redirect: bool | int | None = True,",
+        "redirect = bool(redirect) and None",
+        "new_retries = cls(retries, redirect=redirect)",
+        "raise_on_redirect: bool = True,",
+        "if redirect is False or total is False:"
+      ]
+    }
+  }
+]

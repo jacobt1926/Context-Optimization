@@ -1,4 +1,4 @@
-"""Audit R8, R9a or R9a-V against the paired schedule and SQLite without making model requests."""
+"""Audit R8 and R9a comparisons against the paired schedule and SQLite without making model requests."""
 import argparse
 import json
 import sqlite3
@@ -17,11 +17,22 @@ from metrics import calculate_cost
 PROTOCOL_R9AV = PROTOCOL_R9A.with_name("phase_a_r9av.json")
 
 
+VALIDATIONS = {"r9av": PROTOCOL_R9A.with_name("phase_a_r9av_v2.json"),
+               "r9ah": PROTOCOL_R9A.with_name("phase_a_r9ah.json")}
+
+
+def dataset(suite):
+    if suite == "r9ah":
+        from benchmarks import heldout
+        return heldout
+    return v
+
+
 def paired_plan(suite, repeats, seed):
-    if suite == "r9av":
-        # Keep both positions and every question identical to the frozen R9a plan.
+    if suite in VALIDATIONS:
+        # Preserve the original within-stratum order and replace only the control.
         return [(rep, case, "baseline" if arm == "r8" else arm)
-                for rep, case, arm in schedule(v.ALL, repeats, "r9a", seed)]
+                for rep, case, arm in schedule(dataset(suite).ALL, repeats, "r9a", seed)]
     return list(schedule(v.ALL, repeats, suite, seed))
 
 
@@ -34,9 +45,12 @@ def verify(directory, report, *, checkpoint=False):
     """Only the resume preflight accepts a stopped connection failure."""
     cfg, rows = report["config"], report["tasks"]
     suite = cfg["suite"]
-    protocol = {"r8": PROTOCOL_R8, "r9a": PROTOCOL_R9A, "r9av": PROTOCOL_R9AV}.get(suite)
+    protocol = {"r8": PROTOCOL_R8, "r9a": PROTOCOL_R9A, **VALIDATIONS}.get(suite)
+    # Keep the signed-off development reports bound to their original code fingerprint.
+    if suite == "r9av" and cfg.get("protocol") == "phase_a_r9av":
+        protocol = PROTOCOL_R9AV
     if protocol is None:
-        raise ValueError("Expected R8, R9a or R9a-V")
+        raise ValueError("Unknown paired suite")
     lock = json.loads(protocol.read_text(encoding="utf-8"))
     arms = lock["strategies"]
     live = cfg["mode"] == "live"
@@ -45,19 +59,23 @@ def verify(directory, report, *, checkpoint=False):
                                     "max_calls", "max_turns", "timeout_seconds", "max_retries",
                                     "min_bytes", "max_outline_bytes")}
     required.update(suite=suite, strategy=suite, protocol=lock["id"], read_threshold=lock["threshold"],
-                    packages={k: list(val) for k, val in v.PACKAGES.items()},
+                    packages={k: list(val) for k, val in dataset(suite).PACKAGES.items()},
                     planned=len(plan), order=[[rep, case.name, arm] for rep, case, arm in plan],
-                    model=lock["model"] if live else "scripted-replay", offline_search_memoized=not live,
+                    model=lock["model"] if live else "scripted-replay", offline_search_memoized=not live and suite != "r9ah",
                     stop_after_attempt_usd=lock["stop_after_attempt_usd"] if live else None,
                     pricing_usd_per_million=lock["pricing_usd_per_million"] if live else None)
-    if suite == "r9av":
+    if suite in VALIDATIONS:
         required["validation_sha256"] = lock["validation_sha256"]
         if arms != ["baseline", "r9a"]:
-            raise ValueError("Unexpected R9a-V arms")
+            raise ValueError("Unexpected validation arms")
+    if suite == "r9ah":
+        data = dataset(suite)
+        required.update(revision=data.SUITE.revision, files=data.SUITE.files,
+                        replay_batch_size=None if live else 1)
     if cfg["mode"] not in ("live", "offline") or any(cfg[k] != val for k, val in required.items()):
         raise ValueError("Frozen run settings or schedule mismatch")
     if checkpoint:
-        if (not live or suite not in ("r9a", "r9av") or not 0 < len(rows) <= len(plan)
+        if (not live or suite not in ("r9a", *VALIDATIONS) or not 0 < len(rows) <= len(plan)
                 or rows[-1]["status"] not in ("api_error", "timeout")
                 or report.get("stop_reason") not in ("APIConnectionError", "APITimeoutError", "TimeoutError")
                 or rows[-1]["error_type"] != report["stop_reason"]):
@@ -102,7 +120,7 @@ def verify(directory, report, *, checkpoint=False):
             if [c["call_id"] for c in calls] != [s["call_id"] for s in events]:
                 raise ValueError(f"Task {i+1}: inconsistent read log")
             counts = Counter(s["reason"] for s in events)
-            if suite in ("r9a", "r9av"):
+            if suite in ("r9a", *VALIDATIONS):
                 arguments = dict(db.execute("""SELECT call_id, arguments FROM tool_calls JOIN turns USING(turn_id)
                     WHERE task_id=? AND tool_name='read_file' AND status='executed'""", (i+1,)))
                 for event, call in zip(events, calls):
@@ -153,7 +171,7 @@ def verify(directory, report, *, checkpoint=False):
     if checkpoint:
         return pairs_expected * 2
     result = dict(attempts=len(rows), mode=cfg["mode"])
-    if suite in ("r9a", "r9av"):
+    if suite in ("r9a", *VALIDATIONS):
         result["direct_reads"] = dict(range_stats)
     if live:
         pairs = []
@@ -165,11 +183,11 @@ def verify(directory, report, *, checkpoint=False):
                                       if (a["success"] == 1) != (b["success"] == 1)],
                       formatted_output_bytes={arm: observation_load([r for r in rows if r["strategy"] == arm])
                                               for arm in arms})
-        if suite in ("r9a", "r9av"):
+        if suite in ("r9a", *VALIDATIONS):
             biggest = max(pairs, key=lambda pair: sum(r["total_cost"] for r in pair))[0]["case"]
             remaining = [r for r in rows if r["case"] != biggest]
             result["sensitivity"] = dict(excluded_question=biggest, comparison=compare(remaining, *arms))
-        if suite == "r9av":
+        if suite in VALIDATIONS:
             result["cheaper_pairs"] = sum(b["total_cost"] < a["total_cost"] for a, b in pairs)
             result["by_baseline_position"] = {
                 str(pos): compare([r for a, b in pairs if a["position"] == pos for r in (a, b)], *arms)

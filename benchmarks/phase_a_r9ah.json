@@ -1,0 +1,39 @@
+{
+  "id": "phase_a_r9ah",
+  "runner_sha256": "ca38df386b62299690a4bd40d2c95e7b6bd6b6b3e823343647addabb933456fb",
+  "model": "gpt-6-luna",
+  "sdk": "3.74.1",
+  "strategies": [
+    "baseline",
+    "r9a"
+  ],
+  "seed": 42,
+  "repeats": 2,
+  "max_turns": 12,
+  "max_calls": 12,
+  "timeout_seconds": 60,
+  "max_retries": 0,
+  "pricing_usd_per_million": {
+    "ordinary input": 0.1,
+    "cached input": 0.01,
+    "cache writes": 0.125,
+    "output": 0.5
+  },
+  "stop_after_attempt_usd": 0.75,
+  "selector": "r8-direct-lines-v1",
+  "threshold": 0.7,
+  "repositories": {
+    "click": "8.5.1",
+    "jinja2": "3.1.6",
+    "urllib3": "2.7.0"
+  },
+  "target_cost_reduction": 0.15,
+  "max_solve_rate_loss": 0.05,
+  "min_bytes": 100000,
+  "max_outline_bytes": 16384,
+  "offline_scenarios": [
+    "direct-window",
+    "full-recovery"
+  ],
+  "validation_sha256": "d1e5c8462e4a5e85826e199ffa07fd32bec6c53ee1d6a509b3cd9ecd4e8648f8"
+}

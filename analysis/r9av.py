@@ -1,4 +1,4 @@
-"""R9a-V. Compare plain full history with R9a on the frozen development cases."""
+"""Compare full history with R9a on development or held-out questions."""
 import argparse
 import hashlib
 import json
@@ -7,34 +7,40 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from analysis import resume_r9a as resume
-from analysis.experiment_08 import PROTOCOL_R9AV, audit, paired_plan
+from analysis.experiment_08 import VALIDATIONS, audit, dataset, paired_plan
 from benchmarks import __main__ as runner, validation as v
 from database import initialize_database
 
 
-def protocol():
+def protocol(suite="r9av"):
     # The original benchmark code and task manifests retain their R9a fingerprint.
     digest = hashlib.sha256()
     for name in ("r9av.py", "resume_r9a.py", "experiment_08.py", "experiment_01.py", "experiment_07.py"):
         data = Path(__file__).with_name(name).read_bytes().replace(b"\r\n", b"\n")
         digest.update(name.encode() + b"\0" + data + b"\0")
-    return dict(runner.r9a_config(), id="phase_a_r9av", strategies=["baseline", "r9a"],
+    data = dataset(suite)
+    if suite == "r9ah":
+        for path in [data.DATA / "__init__.py", *sorted(data.DATA.glob("*.json"))]:
+            digest.update(path.name.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return dict(runner.r9a_config(), id=VALIDATIONS[suite].stem, strategies=["baseline", "r9a"],
+                repositories=data.REVISIONS,
                 validation_sha256=digest.hexdigest())
 
 
-def validate_protocol():
+def validate_protocol(suite="r9av"):
     if (not runner.matches_protocol("r9a", "r9a", 2, 42)
-            or json.loads(PROTOCOL_R9AV.read_text(encoding="utf-8")) != protocol()):
-        raise ValueError("Frozen R9a-V runner, SDK, cases or settings changed")
+            or json.loads(VALIDATIONS[suite].read_text(encoding="utf-8")) != protocol(suite)):
+        raise ValueError("Frozen validation runner, SDK, cases or settings changed")
 
 
-def fresh(live):
-    plan = paired_plan("r9av", 2, 42)
-    spec = protocol()
-    config = dict(suite="r9av", strategy="r9av", protocol=spec["id"],
+def fresh(live, suite="r9av"):
+    data = dataset(suite)
+    plan = paired_plan(suite, 2, 42)
+    spec = protocol(suite)
+    config = dict(suite=suite, strategy=suite, protocol=spec["id"],
                   mode="live" if live else "offline", model=runner.MODEL if live else "scripted-replay",
-                  revision=v.SUITE.revision, files=v.SUITE.files, packages=v.PACKAGES,
-                  read_threshold=runner.THRESHOLD, offline_search_memoized=not live,
+                  revision=data.SUITE.revision, files=data.SUITE.files, packages=data.PACKAGES,
+                  read_threshold=runner.THRESHOLD, offline_search_memoized=not live and suite != "r9ah",
                   replay_batch_size=None if live else 1, planned=len(plan),
                   order=[[rep, case.name, arm] for rep, case, arm in plan],
                   pricing_usd_per_million=runner.pricing if live else None,
@@ -46,20 +52,20 @@ def fresh(live):
     return dict(config=config, tasks=[]), plan, 0.0
 
 
-def prepare(live):
-    validate_protocol()
+def prepare(live, suite="r9av"):
+    validate_protocol(suite)
     if not live:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        return None, runner.EXPERIMENTS / f"offline-r9av-{stamp}", fresh(False)
+        return None, runner.EXPERIMENTS / f"offline-{suite}-{stamp}", fresh(False, suite)
     # A single paid study. Repeated invocations can only resume verified connection failures.
-    dest = runner.EXPERIMENTS / "live-r9av"
+    dest = runner.EXPERIMENTS / f"live-{suite}"
     source = None
     while dest.exists():
         if not (dest / "report.json").is_file():
             raise ValueError(f"Run starting or missing checkpoint. Inspect {dest} before retrying")
         source = dest
         dest = source.with_name(source.name + "-continued")
-    study = resume.checkpoint(source, suite="r9av") if source else fresh(True)
+    study = resume.checkpoint(source, suite=suite) if source else fresh(True, suite)
     return source, dest, study
 
 
@@ -81,10 +87,12 @@ def analyze(directory):
             print(f"{name}: {change:+.2%} scripted request byte savings")
 
 
-def run(live=False):
-    source, dest, (report, plan, paid) = prepare(live)
+def run(live=False, suite="r9av"):
+    source, dest, (report, plan, paid) = prepare(live, suite)
     fastapi = runner.EXPERIMENTS / "r7-sources" / "fastapi"
-    with v.sources(Path.home() / "lerobot", fastapi, None, not live, index_probes=not live) as roots:
+    snapshots = (dataset(suite).sources() if suite == "r9ah" else
+                 v.sources(Path.home() / "lerobot", fastapi, None, not live, index_probes=not live))
+    with snapshots as roots:
         if live:
             runner.load_dotenv(runner.ROOT / ".env")
         session = runner.OpenAI(max_retries=runner.MAX_RETRIES, timeout=runner.TIMEOUT_SECONDS) if live else nullcontext()
@@ -101,4 +109,6 @@ def run(live=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="Start or resume the paid comparison")
-    run(parser.parse_args().live)
+    parser.add_argument("--held-out", action="store_true", help="Use the independent R9a-H study")
+    args = parser.parse_args()
+    run(args.live, "r9ah" if args.held_out else "r9av")

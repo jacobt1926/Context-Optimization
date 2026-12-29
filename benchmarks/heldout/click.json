@@ -1,0 +1,416 @@
+[
+  {
+    "name": "runner_defaults",
+    "group": "lookup",
+    "question": "Give CliRunner's constructor defaults for charset, echo_stdin and capture, and its fallback program name for an unnamed command.",
+    "expected": {
+      "charset": "utf-8",
+      "echo_stdin": false,
+      "capture": "sys",
+      "fallback": "root"
+    },
+    "evidence": {
+      "testing.py": [
+        "charset: str = \"utf-8\",",
+        "echo_stdin: bool = False,",
+        "capture: CaptureMode = \"sys\",",
+        "return cli.name or \"root\""
+      ]
+    }
+  },
+  {
+    "name": "formatter_bounds",
+    "group": "lookup",
+    "question": "In HelpFormatter, give the default indent increment, fallback maximum width and minimum computed width when neither width nor FORCED_WIDTH is set.",
+    "expected": {
+      "indent": 2,
+      "maximum": 80,
+      "minimum": 50
+    },
+    "evidence": {
+      "formatting.py": [
+        "indent_increment: int = 2,",
+        "max_width = 80",
+        "width = max(min(shutil.get_terminal_size().columns, max_width) - 2, 50)"
+      ]
+    }
+  },
+  {
+    "name": "group_parsing",
+    "group": "lookup",
+    "question": "Give Group's class defaults for allow_extra_args and allow_interspersed_args, plus the constructor default for invoke_without_command.",
+    "expected": {
+      "extra": true,
+      "interspersed": false,
+      "invoke": false
+    },
+    "evidence": {
+      "core.py": [
+        "allow_extra_args = True",
+        "allow_interspersed_args = False",
+        "invoke_without_command: bool = False,"
+      ]
+    }
+  },
+  {
+    "name": "confirm_settings",
+    "group": "lookup",
+    "question": "In confirm, what are the defaults for default, abort and err, and the exact case-sensitive choice label sent to the prompt builder when default is None (omit brackets)?",
+    "expected": {
+      "default": false,
+      "abort": false,
+      "err": false,
+      "label": "y/n"
+    },
+    "evidence": {
+      "termui.py": [
+        "default: bool | None = False,",
+        "abort: bool = False,",
+        "err: bool = False,",
+        "\"y/n\" if default is None else (\"Y/n\" if default else \"y/N\"),"
+      ]
+    }
+  },
+  {
+    "name": "help_flags",
+    "group": "lookup",
+    "question": "When help_option is used with no arguments, give the option spelling and the is_flag, expose_value and is_eager settings it supplies.",
+    "expected": {
+      "spelling": "--help",
+      "flag": true,
+      "expose": false,
+      "eager": true
+    },
+    "evidence": {
+      "decorators.py": [
+        "param_decls = (\"--help\",)",
+        "kwargs.setdefault(\"is_flag\", True)",
+        "kwargs.setdefault(\"expose_value\", False)",
+        "kwargs.setdefault(\"is_eager\", True)"
+      ]
+    }
+  },
+  {
+    "name": "range_edges",
+    "group": "behavior",
+    "question": "For IntRange(2, 9, min_open=True, max_open=True, clamp=True), what does converting 2 and 12 yield respectively? What exception would constructing the analogous FloatRange raise?",
+    "expected": {
+      "low": 3,
+      "high": 8,
+      "exception": "TypeError"
+    },
+    "evidence": {
+      "types.py": [
+        "return self._clamp(min, 1, self.min_open)",
+        "return self._clamp(max, -1, self.max_open)",
+        "return bound + dir",
+        "raise TypeError(\"Clamping is not supported for open bounds.\")"
+      ]
+    }
+  },
+  {
+    "name": "command_names",
+    "group": "behavior",
+    "question": "Apply the command decorator without a name to functions named Run_SYNC_cmd, run_group_command and save_task. Give the resulting three names in that order.",
+    "expected": {
+      "first": "run-sync",
+      "second": "run-group",
+      "third": "save-task"
+    },
+    "evidence": {
+      "decorators.py": [
+        "cmd_name = f.__name__.lower().replace(\"_\", \"-\")",
+        "cmd_left, sep, suffix = cmd_name.rpartition(\"-\")",
+        "if sep and suffix in {\"command\", \"cmd\", \"group\", \"grp\"}:",
+        "cmd_name = cmd_left"
+      ]
+    }
+  },
+  {
+    "name": "child_env",
+    "group": "behavior",
+    "question": "A parent Context explicitly sets auto_envvar_prefix to 'my-app'. Its child has info_name 'dry-run' and no explicit prefix. For an auto-enabled child Option named 'log_dir' without explicit envvar, give the parent prefix, child prefix and environment key checked.",
+    "expected": {
+      "parent": "MY_APP",
+      "child": "MY_APP_DRY_RUN",
+      "key": "MY_APP_DRY_RUN_LOG_DIR"
+    },
+    "evidence": {
+      "core.py": [
+        "f\"{parent.auto_envvar_prefix}_{self.info_name.upper()}\"",
+        "auto_envvar_prefix = auto_envvar_prefix.upper()",
+        "auto_envvar_prefix = auto_envvar_prefix.replace(\"-\", \"_\")",
+        "envvar = f\"{ctx.auto_envvar_prefix}_{self.name.upper()}\""
+      ]
+    }
+  },
+  {
+    "name": "string_exit",
+    "group": "behavior",
+    "question": "A CLI raises SystemExit('oops') inside CliRunner.invoke. Give the numeric result exit_code, exact resulting stdout text including any newline, and whether Result.exception is populated.",
+    "expected": {
+      "code": 1,
+      "stdout": "oops\n",
+      "exception": true
+    },
+    "evidence": {
+      "testing.py": [
+        "exception = e",
+        "sys.stdout.write(str(e_code))",
+        "sys.stdout.write(\"\\n\")",
+        "e_code = 1"
+      ]
+    }
+  },
+  {
+    "name": "bool_states",
+    "group": "behavior",
+    "question": "For BoolParamType.str_to_bool, give the outcomes for ' T ' and whitespace alone, and whether 'enabled' returns None.",
+    "expected": {
+      "trimmed": true,
+      "blank": false,
+      "unknown_is_none": true
+    },
+    "evidence": {
+      "types.py": [
+        "\"t\": True,",
+        "\"\": False,",
+        "return BoolParamType.bool_states.get(value.strip().lower())"
+      ]
+    }
+  },
+  {
+    "name": "usage_path",
+    "group": "cross_file",
+    "question": "Trace Context.fail through the exception definition. Give the raised class, its exit code and the function used by its show method to obtain the default stream.",
+    "expected": {
+      "error": "UsageError",
+      "code": 2,
+      "stream": "get_text_stderr"
+    },
+    "evidence": {
+      "core.py": [
+        "raise UsageError(message, self)"
+      ],
+      "exceptions.py": [
+        "class UsageError(ClickException):",
+        "exit_code: t.ClassVar[int] = 2",
+        "file = get_text_stderr()"
+      ]
+    }
+  },
+  {
+    "name": "auto_width",
+    "group": "cross_file",
+    "question": "A root Context has no explicit terminal width, max_content_width=70 and no forced width. For a 120-column terminal give the formatter factory method name, the formatter constructor keyword receiving the cap and the final numeric width.",
+    "expected": {
+      "factory": "make_formatter",
+      "keyword": "max_width",
+      "width": 68
+    },
+    "evidence": {
+      "core.py": [
+        "def make_formatter(self) -> HelpFormatter:",
+        "width=self.terminal_width, max_width=self.max_content_width"
+      ],
+      "formatting.py": [
+        "width = max(min(shutil.get_terminal_size().columns, max_width) - 2, 50)"
+      ]
+    }
+  },
+  {
+    "name": "dash_binary",
+    "group": "cross_file",
+    "question": "Trace open_file('-', mode='wb', lazy=False). Give the binary stream getter called, the should_close value and the wrapper class returned by open_file.",
+    "expected": {
+      "getter": "get_binary_stdout",
+      "should_close": false,
+      "wrapper": "_KeepOpenFile"
+    },
+    "evidence": {
+      "utils.py": [
+        "f, should_close = open_stream(filename, mode, encoding, errors, atomic=atomic)",
+        "if not should_close:",
+        "f = t.cast(\"t.IO[t.Any]\", _KeepOpenFile(f))"
+      ],
+      "_compat.py": [
+        "if os.fsdecode(filename) == \"-\":",
+        "return get_binary_stdout(), False"
+      ]
+    }
+  },
+  {
+    "name": "path_env",
+    "group": "cross_file",
+    "question": "A multiple=True, nargs=1 Option uses the Path type and receives 'a:b c:d' from an environment variable on POSIX. Give the splitting method invoked, the number of entries before type conversion, and the second entry.",
+    "expected": {
+      "method": "split_envvar_value",
+      "count": 3,
+      "second": "b c"
+    },
+    "evidence": {
+      "core.py": [
+        "value_depth = (self.nargs != 1) + bool(self.multiple)",
+        "multi_rv = self.type.split_envvar_value(rv)",
+        "return multi_rv"
+      ],
+      "types.py": [
+        "return (rv or \"\").split(self.envvar_list_splitter)",
+        "envvar_list_splitter: t.ClassVar[str] = os.path.pathsep"
+      ]
+    }
+  },
+  {
+    "name": "shell_dispatch",
+    "group": "cross_file",
+    "question": "With prog_name 'my-cli.py' and no complete_var override, which variable triggers shell completion? Give the exit codes for its values 'fish_source' (successful generation) and 'fish_other' using the built-in shells.",
+    "expected": {
+      "variable": "_MY_CLI_PY_COMPLETE",
+      "source": 0,
+      "other": 1
+    },
+    "evidence": {
+      "core.py": [
+        "complete_name = prog_name.replace(\"-\", \"_\").replace(\".\", \"_\")",
+        "complete_var = f\"_{complete_name}_COMPLETE\".upper()",
+        "rv = shell_complete(self, ctx_args, prog_name, complete_var, instruction)",
+        "sys.exit(rv)"
+      ],
+      "shell_completion.py": [
+        "shell, _, instruction = instruction.partition(\"_\")",
+        "if instruction == \"source\":",
+        "return 0",
+        "return 1",
+        "class FishComplete(ShellComplete):"
+      ]
+    }
+  },
+  {
+    "name": "empty_group",
+    "group": "investigation",
+    "question": "CliRunner invokes a default Group with at least one subcommand, no arguments, normal parsing and standalone mode. Identify the exception raised during parsing, whether its help is written to stderr, and the exit code recorded by the runner.",
+    "expected": {
+      "error": "NoArgsIsHelpError",
+      "stderr": true,
+      "code": 2
+    },
+    "evidence": {
+      "core.py": [
+        "no_args_is_help = not invoke_without_command",
+        "raise NoArgsIsHelpError(ctx)",
+        "report, exit_code = e.show, e.exit_code"
+      ],
+      "exceptions.py": [
+        "class NoArgsIsHelpError(UsageError):",
+        "echo(self.format_message(), file=file, err=True, color=self.ctx.color)",
+        "exit_code: t.ClassVar[int] = 2"
+      ],
+      "testing.py": [
+        "except SystemExit as e:",
+        "exit_code = e_code"
+      ]
+    }
+  },
+  {
+    "name": "confirm_abort",
+    "group": "investigation",
+    "question": "A standalone command calls confirm with abort=True and gets ' no '. Under CliRunner, name the initial exception, give the exact English abort message without a trailing newline, and the numeric exit code captured.",
+    "expected": {
+      "error": "Abort",
+      "message": "Aborted!",
+      "code": 1
+    },
+    "evidence": {
+      "termui.py": [
+        "elif value in (\"n\", \"no\"):",
+        "if abort and not rv:",
+        "raise Abort()"
+      ],
+      "core.py": [
+        "echo(_(\"Aborted!\"), file=sys.stderr)",
+        "exit_code = 1",
+        "except Abort:",
+        "report = _echo_aborted"
+      ],
+      "testing.py": [
+        "except SystemExit as e:",
+        "exit_code = e_code"
+      ]
+    }
+  },
+  {
+    "name": "lazy_cleanup",
+    "group": "investigation",
+    "question": "For File('w') with default laziness and an active Context, compare an ordinary filename with '-'. Give the class constructed for the ordinary name, the bound cleanup method registered for it, the text stream getter for '-', and the underlying cleanup method scheduled on that stream.",
+    "expected": {
+      "wrapper": "_LazyFile",
+      "cleanup": "close_intelligently",
+      "getter": "get_text_stdout",
+      "dash_cleanup": "flush"
+    },
+    "evidence": {
+      "types.py": [
+        "if os.fspath(value) == \"-\":",
+        "elif \"w\" in self.mode:",
+        "lf = _LazyFile(",
+        "ctx.call_on_close(lf.close_intelligently)",
+        "ctx.call_on_close(_safecall(f.flush))"
+      ],
+      "utils.py": [
+        "def close_intelligently(self) -> None:",
+        "if self.should_close:"
+      ],
+      "_compat.py": [
+        "return get_text_stdout(encoding=encoding, errors=errors), False"
+      ]
+    }
+  },
+  {
+    "name": "help_success",
+    "group": "investigation",
+    "question": "A standalone command runs its default --help through CliRunner. Give the inner decorator callback name, the Context method it invokes to stop, the exception that method raises, and whether Result.exception is populated for this successful exit.",
+    "expected": {
+      "callback": "show_help",
+      "method": "exit",
+      "exception": "Exit",
+      "recorded": false
+    },
+    "evidence": {
+      "decorators.py": [
+        "def show_help(ctx: Context, param: Parameter, value: bool) -> None:",
+        "ctx.exit()"
+      ],
+      "core.py": [
+        "def exit(self, code: int = 0) -> t.NoReturn:",
+        "raise Exit(code)",
+        "exit_code = e.exit_code"
+      ],
+      "testing.py": [
+        "if e_code != 0:",
+        "exception = e"
+      ]
+    }
+  },
+  {
+    "name": "hint_collision",
+    "group": "investigation",
+    "question": "A command with automatic help enabled has help_option_names ['-h','--assist','--help','-h'] and an existing option claiming --assist. For a UsageError with this context, give the count of available help names after filtering, their first name, and the spelling used in the help hint.",
+    "expected": {
+      "count": 2,
+      "first": "-h",
+      "hint": "--help"
+    },
+    "evidence": {
+      "core.py": [
+        "all_names = dict.fromkeys(ctx.help_option_names)",
+        "for name in (*param.opts, *param.secondary_opts):",
+        "all_names.pop(name, None)",
+        "return list(all_names)"
+      ],
+      "exceptions.py": [
+        "help_names = self.ctx.command.get_help_option_names(self.ctx)",
+        "option=max(help_names, key=len),"
+      ]
+    }
+  }
+]

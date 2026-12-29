@@ -1,11 +1,38 @@
 # Does changing tool output save money without losing correct answers?
 
+## R9a-H held-out validation
+
+**Ready for the first live run.** The [study plan](../analysis/experiment_09ah.md)
+uses 60 new questions about Click, Jinja2 and urllib3. The original baseline and
+R9a agent code are unchanged. Keep these results separate from R9a-V below.
+
+Run the offline replay from the repository root with the same Python environment.
+
+```powershell
+python -B -m analysis.r9av --held-out
+```
+
+To start the **paid** held-out run or resume it after a connection error or timeout,
+use the following command.
+
+```powershell
+python -B -m analysis.r9av --held-out --live
+```
+
+The live run sends prompts and selected public package source to the API. It
+checks the $0.75 estimated spend threshold after each attempt and may overshoot.
+It writes to `experiments/live-r9ah` and appends `-continued` on recovery.
+The final audit runs automatically. To repeat only the audit, pass the completed
+directory to `python -B -m analysis.experiment_08`.
+
 ## R9a-V paired baseline validation
 
 **Completed December 28, 2026.** The [paired results](../analysis/experiment_09av.md)
 show 69.01% lower estimated cost and 115 versus 116 correct answers per 120
 attempts. Both arms used the same 60 development questions twice. R9a is
-frozen for a fresh test. No held-out run has started.
+frozen for the held-out study above. The original R9a-V reports still use
+`phase_a_r9av.json`. New development replays use `phase_a_r9av_v2.json` to
+identify the updated validation code.
 
 The [per-attempt CSV](../analysis/r9av_metrics.csv) omits prompts, answers,
 paths and raw tool outputs. Sum total_cost by strategy, then subtract the

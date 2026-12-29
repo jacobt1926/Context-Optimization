@@ -1,0 +1,423 @@
+[
+  {
+    "name": "environment_settings",
+    "group": "lookup",
+    "question": "Give Environment's constructor defaults for cache_size, auto_reload, enable_async and the undefined class.",
+    "expected": {
+      "size": 400,
+      "reload": true,
+      "async": false,
+      "undefined": "Undefined"
+    },
+    "evidence": {
+      "environment.py": [
+        "cache_size: int = 400,",
+        "auto_reload: bool = True,",
+        "enable_async: bool = False,",
+        "undefined: t.Type[Undefined] = Undefined,"
+      ]
+    }
+  },
+  {
+    "name": "text_defaults",
+    "group": "lookup",
+    "question": "Give the default TRIM_BLOCKS, LSTRIP_BLOCKS, NEWLINE_SEQUENCE (literal character) and KEEP_TRAILING_NEWLINE values.",
+    "expected": {
+      "trim": false,
+      "lstrip": false,
+      "newline": "\n",
+      "keep": false
+    },
+    "evidence": {
+      "defaults.py": [
+        "TRIM_BLOCKS = False",
+        "LSTRIP_BLOCKS = False",
+        "NEWLINE_SEQUENCE: \"te.Literal['\\\\n', '\\\\r\\\\n', '\\\\r']\" = \"\\n\"",
+        "KEEP_TRAILING_NEWLINE = False"
+      ]
+    }
+  },
+  {
+    "name": "prefix_loader",
+    "group": "lookup",
+    "question": "Give PrefixLoader's default delimiter, the maxsplit argument in get_loader, and the exception class raised for an unmapped prefix.",
+    "expected": {
+      "delimiter": "/",
+      "splits": 1,
+      "error": "TemplateNotFound"
+    },
+    "evidence": {
+      "loaders.py": [
+        "self, mapping: t.Mapping[str, BaseLoader], delimiter: str = \"/\"",
+        "prefix, name = template.split(self.delimiter, 1)",
+        "raise TemplateNotFound(template) from e"
+      ]
+    }
+  },
+  {
+    "name": "filter_alias",
+    "group": "lookup",
+    "question": "In the built-in filter registry, give the one-letter alias of the default filter, the implementing function name, and its default_value and boolean parameter defaults.",
+    "expected": {
+      "alias": "d",
+      "function": "do_default",
+      "fallback": "",
+      "boolean": false
+    },
+    "evidence": {
+      "filters.py": [
+        "\"d\": do_default,",
+        "\"default\": do_default,",
+        "default_value: V = \"\",  # type: ignore",
+        "boolean: bool = False,"
+      ]
+    }
+  },
+  {
+    "name": "policy_defaults",
+    "group": "lookup",
+    "question": "In DEFAULT_POLICIES give the urlize.rel value, the ext.i18n.trimmed flag and the compiler.ascii_str flag.",
+    "expected": {
+      "rel": "noopener",
+      "trimmed": false,
+      "ascii": true
+    },
+    "evidence": {
+      "defaults.py": [
+        "\"urlize.rel\": \"noopener\",",
+        "\"ext.i18n.trimmed\": False,",
+        "\"compiler.ascii_str\": True,"
+      ]
+    }
+  },
+  {
+    "name": "numbers",
+    "group": "behavior",
+    "question": "For the Python value True, give the results of the built-in test_integer, test_number and test_boolean predicates.",
+    "expected": {
+      "integer": false,
+      "number": true,
+      "boolean": true
+    },
+    "evidence": {
+      "tests.py": [
+        "return isinstance(value, int) and value is not True and value is not False",
+        "return isinstance(value, Number)",
+        "return value is True or value is False"
+      ]
+    }
+  },
+  {
+    "name": "extension_priority",
+    "group": "behavior",
+    "question": "Call select_autoescape with enabled_extensions=['.HTML'], disabled_extensions=['html','xml'] and default=True. Give the predicate results for 'a.HtMl', 'doc.XML', 'raw.txt' and None, with all other settings unchanged.",
+    "expected": {
+      "html": true,
+      "xml": false,
+      "txt": true,
+      "unnamed": true
+    },
+    "evidence": {
+      "utils.py": [
+        "default_for_string: bool = True,",
+        "enabled_patterns = tuple(f\".{x.lstrip('.').lower()}\" for x in enabled_extensions)",
+        "disabled_patterns = tuple(f\".{x.lstrip('.').lower()}\" for x in disabled_extensions)",
+        "return default_for_string",
+        "template_name = template_name.lower()",
+        "if template_name.endswith(enabled_patterns):",
+        "if template_name.endswith(disabled_patterns):",
+        "return default"
+      ]
+    }
+  },
+  {
+    "name": "integer_fallback",
+    "group": "behavior",
+    "question": "Apply do_int with default=-7 and base=16 to '10', '2.9' and 'nope'. What integer does each produce?",
+    "expected": {
+      "hex": 16,
+      "decimal": 2,
+      "bad": -7
+    },
+    "evidence": {
+      "filters.py": [
+        "return int(value, base)",
+        "return int(float(value))",
+        "return default"
+      ]
+    }
+  },
+  {
+    "name": "overlay_cache",
+    "group": "behavior",
+    "question": "An Environment with cache_size=8 already has two cached templates. It creates overlay() with no arguments. Give the new cache capacity, initial entry count, whether the cache object is shared, and whether linked_to points to the parent.",
+    "expected": {
+      "capacity": 8,
+      "entries": 0,
+      "shared": false,
+      "linked": true
+    },
+    "evidence": {
+      "environment.py": [
+        "rv.cache = copy_cache(self.cache)",
+        "return LRUCache(cache.capacity)  # type: ignore",
+        "rv.linked_to = self"
+      ]
+    }
+  },
+  {
+    "name": "loader_union",
+    "group": "behavior",
+    "question": "A ChoiceLoader wraps two DictLoaders with keys ['z','b'] and ['c','b']. Give the count and first and last names returned by list_templates.",
+    "expected": {
+      "count": 3,
+      "first": "b",
+      "last": "z"
+    },
+    "evidence": {
+      "loaders.py": [
+        "return sorted(self.mapping)",
+        "found = set()",
+        "found.update(loader.list_templates())",
+        "return sorted(found)"
+      ]
+    }
+  },
+  {
+    "name": "truncate_boundary",
+    "group": "cross_file",
+    "question": "Using the default policies, apply do_truncate with length=5, killwords=True and the default end to 'abcdefghij' and 'abcdefghijk'. Give the default leeway and both results.",
+    "expected": {
+      "leeway": 5,
+      "ten": "abcdefghij",
+      "eleven": "ab..."
+    },
+    "evidence": {
+      "filters.py": [
+        "end: str = \"...\",",
+        "leeway = env.policies[\"truncate.leeway\"]",
+        "if len(s) <= length + leeway:",
+        "return s[: length - len(end)] + end"
+      ],
+      "defaults.py": [
+        "\"truncate.leeway\": 5,"
+      ]
+    }
+  },
+  {
+    "name": "joiner_global",
+    "group": "cross_file",
+    "question": "Which class supplies the built-in template global named joiner? Create one instance with no arguments and give the exact strings returned on its first and second calls, preserving spaces.",
+    "expected": {
+      "class": "Joiner",
+      "first": "",
+      "second": ", "
+    },
+    "evidence": {
+      "defaults.py": [
+        "\"joiner\": Joiner,"
+      ],
+      "utils.py": [
+        "def __init__(self, sep: str = \", \") -> None:",
+        "if not self.used:",
+        "return \"\"",
+        "return self.sep"
+      ]
+    }
+  },
+  {
+    "name": "lookup_priority",
+    "group": "cross_file",
+    "question": "An object has attribute x='attr' and returns 'key' for item 'x'. Trace the compiler and environment for obj.x and obj['x']. Give each resulting string and whether obj[1:3] also calls the environment's getitem method.",
+    "expected": {
+      "dot": "attr",
+      "bracket": "key",
+      "slice_calls_getitem": false
+    },
+    "evidence": {
+      "compiler.py": [
+        "self.write(\"environment.getattr(\")",
+        "if isinstance(node.arg, nodes.Slice):",
+        "self.write(\"environment.getitem(\")"
+      ],
+      "environment.py": [
+        "return obj[argument]",
+        "return getattr(obj, attribute)"
+      ]
+    }
+  },
+  {
+    "name": "concat_codegen",
+    "group": "cross_file",
+    "question": "For nonvolatile template concatenation, name the helper emitted by visit_Concat with autoescape on and off, and the special attribute the escaping helper checks to decide whether to use Markup joining.",
+    "expected": {
+      "on": "markup_join",
+      "off": "str_join",
+      "attribute": "__html__"
+    },
+    "evidence": {
+      "compiler.py": [
+        "elif frame.eval_ctx.autoescape:",
+        "func_name = \"markup_join\"",
+        "func_name = \"str_join\""
+      ],
+      "runtime.py": [
+        "if hasattr(arg, \"__html__\"):",
+        "return Markup(\"\").join(chain(buf, iterator))",
+        "return concat(map(str, seq))"
+      ]
+    }
+  },
+  {
+    "name": "changed_source",
+    "group": "cross_file",
+    "question": "A default auto-reloading Environment caches a template from DictLoader. Its source string is then replaced with different text. Give the old template's is_up_to_date value, whether the next get_template reuses that old instance, and the loader method called by _load_template to obtain a replacement.",
+    "expected": {
+      "current": false,
+      "reused": false,
+      "method": "load"
+    },
+    "evidence": {
+      "loaders.py": [
+        "return source, None, lambda: source == self.mapping.get(template)"
+      ],
+      "environment.py": [
+        "not self.auto_reload or template.is_up_to_date",
+        "template = self.loader.load(self, name, self.make_globals(globals))",
+        "return self._uptodate()"
+      ]
+    }
+  },
+  {
+    "name": "json_policy",
+    "group": "investigation",
+    "question": "Trace do_tojson with indent=2 in a default Environment. Give the default sort_keys flag, whether indent is inserted into the shared policy dictionary, the utility function that does HTML escaping and the unqualified type it returns.",
+    "expected": {
+      "sort": true,
+      "mutates": false,
+      "helper": "htmlsafe_json_dumps",
+      "type": "Markup"
+    },
+    "evidence": {
+      "filters.py": [
+        "kwargs = policies[\"json.dumps_kwargs\"]",
+        "kwargs = kwargs.copy()",
+        "kwargs[\"indent\"] = indent",
+        "return htmlsafe_json_dumps(value, dumps=dumps, **kwargs)"
+      ],
+      "defaults.py": [
+        "\"json.dumps_kwargs\": {\"sort_keys\": True},"
+      ],
+      "utils.py": [
+        "return markupsafe.Markup(",
+        ".replace(\"<\", \"\\\\u003c\")"
+      ]
+    }
+  },
+  {
+    "name": "all_missing",
+    "group": "investigation",
+    "question": "An Environment with an empty DictLoader runs select_template(['x','y']). Give the individual loader exception, the final exception class, its name attribute and the number of entries in its templates attribute.",
+    "expected": {
+      "inner": "TemplateNotFound",
+      "outer": "TemplatesNotFound",
+      "name": "y",
+      "count": 2
+    },
+    "evidence": {
+      "loaders.py": [
+        "raise TemplateNotFound(template)"
+      ],
+      "environment.py": [
+        "except (TemplateNotFound, UndefinedError):",
+        "raise TemplatesNotFound(names)  # type: ignore"
+      ],
+      "exceptions.py": [
+        "self.name = name",
+        "super().__init__(names[-1] if names else None, message)",
+        "self.templates = list(names)"
+      ]
+    }
+  },
+  {
+    "name": "empty_first",
+    "group": "investigation",
+    "question": "Trace sync_do_first on an empty list in a default Environment. Give the returned class, its string form and its truth value. With StrictUndefined configured instead, what exception class does converting that result to a string raise?",
+    "expected": {
+      "type": "Undefined",
+      "text": "",
+      "truth": false,
+      "error": "UndefinedError"
+    },
+    "evidence": {
+      "filters.py": [
+        "return environment.undefined(\"No first item, sequence was empty.\")"
+      ],
+      "environment.py": [
+        "undefined: t.Type[Undefined] = Undefined,",
+        "self.undefined: t.Type[Undefined] = undefined"
+      ],
+      "runtime.py": [
+        "return \"\"",
+        "return False",
+        "__iter__ = __str__ = __len__ = Undefined._fail_with_undefined_error",
+        "exc: t.Type[TemplateRuntimeError] = UndefinedError,",
+        "raise self._undefined_exception(self._undefined_message)"
+      ]
+    }
+  },
+  {
+    "name": "bytecode_miss",
+    "group": "investigation",
+    "question": "On a template cache miss with a BaseLoader, a bytecode cache is configured but the loaded bucket has no code. Starting at Environment._load_template, give the loader entry method, the BytecodeCache hook called by get_bucket, the environment method producing code, and the hook called by set_bucket.",
+    "expected": {
+      "entry": "load",
+      "read": "load_bytecode",
+      "compile": "compile",
+      "write": "dump_bytecode"
+    },
+    "evidence": {
+      "environment.py": [
+        "template = self.loader.load(self, name, self.make_globals(globals))"
+      ],
+      "loaders.py": [
+        "bucket = bcc.get_bucket(environment, name, filename, source)",
+        "code = environment.compile(source, name, filename)",
+        "bcc.set_bucket(bucket)"
+      ],
+      "bccache.py": [
+        "self.load_bytecode(bucket)",
+        "self.dump_bytecode(bucket)"
+      ]
+    }
+  },
+  {
+    "name": "missing_lookup",
+    "group": "investigation",
+    "question": "For a default Environment, trace a missing string key on an empty dict through getitem. Name the returned class and the exception class raised by adding 1 to that result. Give the default filter result with fallback 'N/A' and boolean=False applied directly to the missing result, and whether the defined test passes on it.",
+    "expected": {
+      "type": "Undefined",
+      "error": "UndefinedError",
+      "fallback": "N/A",
+      "defined": false
+    },
+    "evidence": {
+      "environment.py": [
+        "return self.undefined(obj=obj, name=argument)",
+        "undefined: t.Type[Undefined] = Undefined,"
+      ],
+      "runtime.py": [
+        "__add__ = __radd__ = __sub__ = __rsub__ = _fail_with_undefined_error",
+        "raise self._undefined_exception(self._undefined_message)",
+        "exc: t.Type[TemplateRuntimeError] = UndefinedError,"
+      ],
+      "filters.py": [
+        "if isinstance(value, Undefined) or (boolean and not value):",
+        "return default_value"
+      ],
+      "tests.py": [
+        "return not isinstance(value, Undefined)"
+      ]
+    }
+  }
+]
