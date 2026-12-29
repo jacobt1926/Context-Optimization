@@ -132,6 +132,9 @@ class OutlineTests(unittest.TestCase):
             self.assertEqual(plan[i][1], plan[i+120][1])
             self.assertEqual(plan[i][2], plan[i+121][2])
             self.assertNotEqual(plan[i][2], plan[i+120][2])
-        self.assertTrue(matches_protocol("r8", "r8", 2, 42))
+        self.assertFalse(matches_protocol("r8", "r8", 2, 42))
+        with patch("benchmarks.__main__.code_fingerprint",
+                   return_value="19c4fd8116939e7a1da354de07f436deecb8eb2e5a9ab8a48e069ab4707f483e"):
+            self.assertTrue(matches_protocol("r8", "r8", 2, 42))
         with patch("benchmarks.__main__.code_fingerprint", return_value="different"):
             self.assertFalse(matches_protocol("r8", "r8", 2, 42))

@@ -84,7 +84,19 @@ _outline["parameters"]["properties"]["symbol"]["description"] = (
 )
 
 
-def execute_tool(name, arguments, *, structural=False):
+range_schemas = deepcopy(outline_schemas)
+_range = next(tool for tool in range_schemas if tool["name"] == "read_file")
+_range["description"] = (
+    'Read a file. For inclusive lines on any read use start_line=120, end_line=165 '
+    'without symbol. End is capped at EOF.'
+)
+_props = _range["parameters"]["properties"]
+_props["symbol"]["description"] = 'Python name. Omit for auto, "" for full file.'
+for _key in ("start_line", "end_line"):
+    _props[_key] = {"type": "integer", "minimum": 1}
+
+
+def execute_tool(name, arguments, *, structural=False, ranges=False):
     if not isinstance(name, str) or name not in tool_registry:
         return {"error": "Unknown tool."}
 
@@ -96,19 +108,24 @@ def execute_tool(name, arguments, *, structural=False):
     if not isinstance(arguments, dict):
         return {"error": "Expected a JSON object."}
 
-    schemas = structural_schemas if structural else tool_schemas
+    schemas = range_schemas if ranges else structural_schemas if structural else tool_schemas
     schema = next(tool for tool in schemas if tool["name"] == name)
     params = schema["parameters"]
     if not arguments.keys() >= set(params["required"]):
         return {"error": "Missing required argument."}
     if arguments.keys() - params["properties"].keys():
         return {"error": "Unexpected argument."}
+    if ranges and name == "read_file" and ("start_line" in arguments or "end_line" in arguments):
+        start = arguments.pop("start_line", None)
+        end = arguments.pop("end_line", None)
+        if "symbol" in arguments or type(start) is not int or type(end) is not int or not 1 <= start <= end:
+            return {"error": "Use integers 1 <= start_line <= end_line without symbol."}
     if not all(isinstance(value, str) for value in arguments.values()):
         return {"error": "All tool arguments must be strings."}
 
     # Retrieve once through the usual path checks. Selection happens after
     # execution so raw bytes and formatted bytes are independently auditable.
-    if structural and name == "read_file":
+    if (structural or ranges) and name == "read_file":
         arguments.pop("symbol", None)
     call_func = tool_registry[name]
 

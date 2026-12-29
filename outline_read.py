@@ -29,11 +29,14 @@ def entries(body, prefix=""):
                     yield node.lineno, node.end_lineno, "var", target.id
 
 
-def outline(source, body):
+def outline(source, body, *, direct=False):
     count = source.count("\n") + int(not source.endswith("\n"))
     parts = [f'{HEADER}, {count} lines. '
              'Call read_file again with symbol="start-end" (inclusive line numbers), '
              'a listed name, or "" for full file. Imports and other code may be omitted.\n']
+    if direct:
+        parts[0] = (f'{HEADER}, {count} lines. Use start_line=120, end_line=165, '
+                    'a listed symbol or symbol="" for full file. Imports and other code may be omitted.\n')
     size = len(parts[0].encode())
     suffix = "# Index truncated. Other lines available by range.\n"
     for start, end, kind, name in entries(body):
@@ -57,20 +60,29 @@ def section(source, body, symbol):
         if len(spans) != 1:
             return None
         start, end = spans[0]
+    return line_span(source, start, end)
+
+
+def line_span(source, start, end, *, direct=False):
     # Match AST physical lines, including source containing form feeds.
     lines = source.split("\n")
     count = len(lines) - int(source.endswith("\n"))
+    if direct:
+        end = min(end, count)
     if not 1 <= start <= end <= count:
         return None
     if start == 1 and end == count:
-        return Selection(source, "outline-full")
+        return Selection(source, "range-full" if direct else "outline-full")
     text = "\n".join(lines[start-1:end])
     if end < len(lines):
         text += "\n"
-    return Selection(f"# Partial file (lines {start}-{end} of {count})\n" + text, "section")
+    return Selection(f"# Partial file (lines {start}-{end} of {count})\n" + text,
+                     "range" if direct else "section")
 
 
 class OutlinePolicy(AdaptivePolicy):
+    direct = False
+
     def __init__(self, prompt):
         super().__init__(prompt, early=True)
         self.outlined = set()
@@ -103,9 +115,36 @@ class OutlinePolicy(AdaptivePolicy):
                 or path in self.reads or len(source.encode()) < MIN_BYTES):
             return result, origin
         try:
-            index = outline(source, ast.parse(source).body)
+            index = outline(source, ast.parse(source).body, direct=self.direct)
         except (ValueError, SyntaxError, RecursionError):
             index = None
         if not index:
             return result, origin
         return Selection(index, "outline"), result.reason
+
+
+class RangePolicy(OutlinePolicy):
+    """R9a explicit ranges bypass automatic selection, including on first read."""
+
+    direct = True
+
+    def record_result(self, path, reason):
+        if reason != "invalid-range":
+            super().record_result(path, "selected" if reason == "range" else reason)
+
+    def choose(self, source, path, symbol=None, threshold=THRESHOLD, *, can_expand=True,
+               start_line=None, end_line=None):
+        if start_line is not None or end_line is not None:
+            if (type(start_line) is int and type(end_line) is int and symbol is None
+                    and 1 <= start_line <= end_line):
+                result = line_span(source, start_line, end_line, direct=True)
+                if result:
+                    return result, "range"
+            count = source.count("\n") + int(not source.endswith("\n"))
+            return Selection(f'Invalid range. File has {count} lines. Use symbol="" for full file.',
+                             "invalid-range"), "range"
+        result, origin = super().choose(source, path, symbol, threshold, can_expand=can_expand)
+        if result.reason == "invalid-section":
+            result = Selection('Unknown section. Use start_line=120, end_line=165 or symbol="" '
+                               'for full file.', "invalid-section")
+        return result, origin

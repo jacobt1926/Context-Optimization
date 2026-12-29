@@ -156,7 +156,9 @@ def recoveries(conn, row):
     """Count full returns on later turns after a partial read of the same path."""
     if not row.get("selections"):
         return 0
-    selected = {s["call_id"] for s in row["selections"] if s["reason"] == "selected"}
+    selected = {s["call_id"] for s in row["selections"] if s["reason"] in ("selected", "range")}
+    partial = {s["call_id"] for s in row["selections"]
+               if s["reason"] in ("outline", "section", "invalid-section", "invalid-range")}
     first = {}
     count = 0
     for turn, call, args in conn.execute("""
@@ -166,7 +168,7 @@ def recoveries(conn, row):
         path = posixpath.normpath(json.loads(args)["path"].replace("\\", "/"))
         if call in selected:
             first.setdefault(path, turn)
-        elif path in first and first[path] < turn:
+        elif call not in partial and path in first and first[path] < turn:
             count += 1
     return count
 

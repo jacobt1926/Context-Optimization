@@ -42,10 +42,11 @@ class Replay:
 
 class OutlineReplay(Replay):
     """Two offline scenarios only. Evidence anchors never enter live requests."""
-    def __init__(self, case, repetition):
+    def __init__(self, case, repetition, *, direct=False):
         super().__init__(case, search_first=True)
         self.anchors = dict(zip(case.reads, case.anchors))
         self.full = repetition == 2
+        self.direct = direct and not self.full
         self.expansions = 0
 
     def create(self, *, model, input, tools):
@@ -72,4 +73,13 @@ class OutlineReplay(Replay):
                                    call_id=f"expand_{self.expansions}",
                                    arguments=json.dumps(dict(path=path, symbol=symbol)))
             return SimpleNamespace(status="completed", output=[call], output_text="", usage=None)
-        return super().create(model=model, input=input, tools=tools)
+        result = super().create(model=model, input=input, tools=tools)
+        if self.direct:
+            for call in result.output:
+                if call.name == "read_file":
+                    path = json.loads(call.arguments)["path"]
+                    source = read_file(path)
+                    line = source.count("\n", 0, source.index(self.anchors[path])) + 1
+                    call.arguments = json.dumps(dict(path=path, start_line=max(1, line-20),
+                                                     end_line=line+20))
+        return result

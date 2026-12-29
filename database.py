@@ -195,7 +195,8 @@ def log_tool_call(conn, turn_id, call_id, tool_name, arguments, status, *,
     # Do not persist unknown payloads, raw tool results or malformed arguments.
     if isinstance(arguments, dict):
         arguments = {k: v for k, v in arguments.items()
-                     if k in ("path", "query", "symbol") and isinstance(v, str)}
+                     if (k in ("path", "query", "symbol") and isinstance(v, str))
+                     or (tool_name == "read_file" and k in ("start_line", "end_line") and type(v) is int)}
         payload = json.dumps(arguments, sort_keys=True)
     else:
         payload = None

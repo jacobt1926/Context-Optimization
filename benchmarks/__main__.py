@@ -17,7 +17,7 @@ from context_manager import STRATEGIES
 from database import initialize_database
 from init_agent import EXPERIMENTS, MODEL, run_task
 from metrics import pricing
-from read_policy import ADAPTIVE, STRUCTURAL, THRESHOLD
+from read_policy import ADAPTIVE, OUTLINE, STRUCTURAL, THRESHOLD
 from .cases import SUITES
 from outline_read import MAX_OUTLINE_BYTES, MIN_BYTES
 from .replay import OutlineReplay, Replay
@@ -36,7 +36,9 @@ PROTOCOL_V3 = PROTOCOL.with_name("phase_a_v3.json")
 PROTOCOL_V4 = PROTOCOL.with_name("phase_a_v4.json")
 PROTOCOL_R7 = PROTOCOL.with_name("phase_a_r7.json")
 PROTOCOL_R8 = PROTOCOL.with_name("phase_a_r8.json")
-PAIRS = {"r8": ("r6b", "r8"), "adaptive": ADAPTIVE, "paired": ("baseline", "mask-2"), "compaction": ("baseline", "compact-search"),
+PROTOCOL_R9A = PROTOCOL.with_name("phase_a_r9a.json")
+CROSS_REPO = ("r7", *OUTLINE)
+PAIRS = {"r9a": ("r8", "r9a"), "r8": ("r6b", "r8"), "adaptive": ADAPTIVE, "paired": ("baseline", "mask-2"), "compaction": ("baseline", "compact-search"),
          "structural": ("compact-search", "structural-read")}
 TRIPLETS = {
     "r7": validation.ARMS,
@@ -96,7 +98,15 @@ def r8_config():
                 offline_scenarios=["anchor-section", "full-recovery"])
 
 
+def r9a_config():
+    return dict(r8_config(), id="phase_a_r9a", strategies=list(PAIRS["r9a"]),
+                selector="r8-direct-lines-v1", offline_scenarios=["direct-window", "full-recovery"])
+
+
 def matches_protocol(name, strategy, repeats, seed):
+    if name == "r9a":
+        return ((strategy, repeats, seed) == ("r9a", 2, 42) and PROTOCOL_R9A.is_file()
+                and json.loads(PROTOCOL_R9A.read_text(encoding="utf-8")) == r9a_config())
     if name == "r8":
         return ((strategy, repeats, seed) == ("r8", 2, 42) and PROTOCOL_R8.is_file()
                 and json.loads(PROTOCOL_R8.read_text(encoding="utf-8")) == r8_config())
@@ -125,13 +135,13 @@ def schedule(cases, repetitions, strategy, seed):
     group_indices = []
     triplet = TRIPLETS.get(strategy, ())
     for case in order:
-        key = (case.name.split("/")[0], case.group) if strategy == "r8" else case.group
+        key = (case.name.split("/")[0], case.group) if strategy in OUTLINE else case.group
         group_offset = groups.setdefault(key, len(groups))
         i = offsets[key]
         offsets[key] += 1
         # Five cases in each R8 stratum. Alternate which arm gets the extra
         # first position so each repository starts 10/10 on both passes.
-        shift = validation.GROUPS.index(case.group) if strategy == "r8" else 0
+        shift = validation.GROUPS.index(case.group) if strategy in OUTLINE else 0
         group_indices.append(i + shift)
         rotations.append((group_offset + i // 2, triplet if i % 2 == 0 else triplet[::-1]))
     for repetition in range(repetitions):
@@ -142,7 +152,7 @@ def schedule(cases, repetitions, strategy, seed):
                 arms = cycle[start:] + cycle[:start]
             elif strategy in PAIRS:
                 arms = PAIRS[strategy]
-                position = group_indices[index] if strategy in ("compaction", "structural", "adaptive", "r8") else index
+                position = group_indices[index] if strategy in ("compaction", "structural", "adaptive", *OUTLINE) else index
                 if (position + repetition + seed) % 2:
                     arms = arms[::-1]
             else:
@@ -152,9 +162,9 @@ def schedule(cases, repetitions, strategy, seed):
 
 
 def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None, *, roots=None):
-    multi = suite_name in ("r7", "r8")
-    r8 = suite_name == "r8"
-    if (multi and (strategy != suite_name or not roots)) or (not multi and strategy in ("r7", "r8")):
+    multi = suite_name in CROSS_REPO
+    outlines = suite_name in OUTLINE
+    if (multi and (strategy != suite_name or not roots)) or (not multi and strategy in CROSS_REPO):
         raise ValueError("Cross-repository runs require matching strategy and pinned sources")
     suite = validation.SUITE if multi else SUITES[suite_name]
     live = client is not None
@@ -181,8 +191,8 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
         config["selector"] = "explicit-or-prompt-or-two-queries"
     if strategy in ("adaptive", "r7", *ADAPTIVE):
         config["selector"] = "r6-v2-field-aware-first-read"
-    if r8:
-        config.update(selector="r6b-then-outline-v1", min_bytes=MIN_BYTES,
+    if outlines:
+        config.update(selector="r8-direct-lines-v1" if suite_name == "r9a" else "r6b-then-outline-v1", min_bytes=MIN_BYTES,
                       max_outline_bytes=MAX_OUTLINE_BYTES)
     if multi:
         config.update(repositories=validation.REVISIONS, packages=validation.PACKAGES,
@@ -195,7 +205,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
     for index, (rep, case, arm) in enumerate(plan):
         driver = client
         if not live:
-            driver = OutlineReplay(case, rep) if r8 else Replay(case, batch, search_first=search_first)
+            driver = OutlineReplay(case, rep, direct=arm == "r9a") if outlines else Replay(case, batch, search_first=search_first)
         if multi and not live:
             driver.search = validation.probe_word(case.question)
         with validation.scope(roots, case) if multi else nullcontext():
@@ -213,12 +223,15 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
             if row["input_tokens"] is not None and row["output_tokens"] is not None:
                 row["uncached_cost"] = (row["input_tokens"] * pricing["ordinary input"]
                                         + row["output_tokens"] * pricing["output"]) / 1_000_000
-        if r8:
+        if outlines:
             reasons = Counter(s["reason"] for s in row["selections"])
             row.update(outlines=reasons["outline"], sections=reasons["section"],
                        outline_full_reads=reasons["outline-full"], invalid_sections=reasons["invalid-section"])
             if not live:
-                row["scenario"] = "full-recovery" if rep == 2 else "anchor-section"
+                row["scenario"] = "full-recovery" if rep == 2 else (
+                    "direct-window" if suite_name == "r9a" else "anchor-section")
+                if arm == "r9a" and rep == 1 and reasons["range"] + reasons["range-full"] != len(case.reads):
+                    raise RuntimeError(f"Missing direct range for {case.name}")
                 if (driver.expansions != row["outlines"] or row["invalid_sections"]
                         or row["sections"] + row["outline_full_reads"] != driver.expansions):
                     raise RuntimeError(f"Incomplete expansion for {case.name}")
@@ -236,7 +249,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
             detail = f"{result.status} score={result.success} USD={row['total_cost']}"
         else:
             if (result.status != "completed" or row["calls_executed"] != len(case.reads) + int(search_first)
-                    + (driver.expansions if r8 else 0) or (multi and row["calls_error"])):
+                    + (driver.expansions if outlines else 0) or (multi and row["calls_error"])):
                 raise RuntimeError(f"Replay failed for {case.name}")
             row["request_bytes"] = sum(driver.sizes)
             row["bytes_by_turn"] = driver.sizes
@@ -256,7 +269,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
             }
         if pair:
             report["comparison"] = compare(results, *pair)
-        if pair and not r8:
+        if pair and not outlines:
             report["by_group"] = {
                 group: compare([r for r in results if r["group"] == group], *pair)
                 for group in sorted({r["group"] for r in results})
@@ -273,7 +286,7 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
             report["stop_reason"] = "Unknown cost"
         elif guarded and sum(r["total_cost"] for r in results) >= STOP_USD and len(results) < len(plan):
             report["stop_reason"] = "Estimated spend threshold reached"
-        if r8 and ("stop_reason" in report or len(results) == len(plan)):
+        if outlines and ("stop_reason" in report or len(results) == len(plan)):
             report["by_repository"] = validation.breakdown(results, "repository", pair)
             report["by_group"] = validation.breakdown(results, "group", pair)
             if not live:
@@ -297,9 +310,9 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
             print(f"Stopped: {report['stop_reason']}. Partial results only.")
             break
     if not live and pair and "stop_reason" not in report:
-        if r8:
+        if outlines:
             for key, data in report["by_scenario"].items():
-                delta = data["comparisons"]["r8_vs_r6b"]["request_bytes"]["reduction_fraction"]
+                delta = data["comparisons"][f"{pair[1]}_vs_{pair[0]}"]["request_bytes"]["reduction_fraction"]
                 print(f"{key}: {delta:+.2%} scripted request byte savings")
             return report
         full = totals[pair[0]]["request_bytes"]
@@ -310,9 +323,9 @@ def run_suite(conn, directory, suite_name, strategy, repeats, seed, client=None,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=(*SUITES, "r7", "r8"), default="agent")
-    parser.add_argument("--fastapi", type=Path, help="R7/R8 FastAPI package directory")
-    parser.add_argument("--pandas", type=Path, help="R7/R8 pandas package directory")
+    parser.add_argument("--suite", choices=(*SUITES, *CROSS_REPO), default="agent")
+    parser.add_argument("--fastapi", type=Path, help="R7/R8/R9a FastAPI package directory")
+    parser.add_argument("--pandas", type=Path, help="R7/R8/R9a pandas package directory")
     parser.add_argument("--repo", type=Path, help="Local Git checkout containing the pinned revision")
     parser.add_argument("--live", action="store_true", help="Use the paid API instead of replay")
     parser.add_argument("--frozen", action="store_true", help="Require the pinned Phase A settings and code")
@@ -320,7 +333,7 @@ def main():
     parser.add_argument("--repeats", type=int)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
-    multi = args.suite in ("r7", "r8")
+    multi = args.suite in CROSS_REPO
     if args.repeats is None:
         args.repeats = 2 if multi else 1
     if multi:
@@ -330,21 +343,21 @@ def main():
         if not args.fastapi and cached.exists():
             args.fastapi = cached
         if args.strategy != args.suite or args.repeats != 2 or args.seed != 42:
-            parser.error("R7/R8 require matching strategy, two repetitions and seed 42")
-    elif args.strategy in ("r7", "r8") or args.fastapi or args.pandas:
-        parser.error("These options require --suite r7 or r8")
+            parser.error("R7/R8/R9a require matching strategy, two repetitions and seed 42")
+    elif args.strategy in CROSS_REPO or args.fastapi or args.pandas:
+        parser.error("These options require --suite r7, r8 or r9a")
     if args.repeats < 1:
         parser.error("--repeats must be positive")
     if args.suite != "agent" and not args.repo:
         parser.error("Specify --repo for this suite")
     strategy = args.strategy or ("baseline" if args.live else "paired")
     if (args.frozen or (multi and args.live)) and not matches_protocol(args.suite, strategy, args.repeats, args.seed):
-        lock = {"r7": PROTOCOL_R7, "r8": PROTOCOL_R8}.get(args.suite, PROTOCOL_V4)
+        lock = {"r7": PROTOCOL_R7, "r8": PROTOCOL_R8, "r9a": PROTOCOL_R9A}.get(args.suite, PROTOCOL_V4)
         parser.error(f"Settings, source files or SDK differ from {lock}")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     mode = "live" if args.live else "offline"
     directory = EXPERIMENTS / f"{mode}-{args.suite}-{stamp}"
-    source = (validation.sources(args.repo, args.fastapi, args.pandas, not args.live, index_probes=args.suite == "r8")
+    source = (validation.sources(args.repo, args.fastapi, args.pandas, not args.live, index_probes=args.suite in OUTLINE)
               if multi else snapshot(args.repo or ROOT, SUITES[args.suite]))
     with source as roots:
         if args.live:
